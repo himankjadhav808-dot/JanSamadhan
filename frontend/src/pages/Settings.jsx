@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   User,
@@ -14,6 +14,7 @@ import {
   LogOut,
   ShieldAlert,
 } from 'lucide-react';
+import { useGoogleLogin } from '@react-oauth/google';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import api from '../lib/api';
@@ -104,6 +105,66 @@ export default function Settings() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordSaving, setPasswordSaving] = useState(false);
   const [passwordFeedback, setPasswordFeedback] = useState(null);
+  const [googleVerifying, setGoogleVerifying] = useState(false);
+
+  // Holds the fresh Google ID token between the popup callback and the API call.
+  // Using a ref avoids a stale-closure issue inside the useGoogleLogin callback.
+  const pendingGoogleToken = useRef(null);
+
+  // submitWithGoogleToken is defined with useCallback so useGoogleLogin's
+  // onSuccess closure always sees the latest newPassword / confirmPassword values.
+  const submitWithGoogleToken = useCallback(
+    async (googleAccessToken) => {
+      setPasswordFeedback(null);
+      setPasswordSaving(true);
+      try {
+        const { data } = await api.post('/users/reset-password-google', {
+          googleAccessToken,
+          newPassword,
+          confirmPassword,
+        });
+        updateUser({ ...user, hasLocalPassword: true });
+        setPasswordFeedback({
+          type: 'success',
+          message:
+            data.message ||
+            'Password updated successfully. You can now sign in with Google or email & password.',
+        });
+        setNewPassword('');
+        setConfirmPassword('');
+      } catch (err) {
+        setPasswordFeedback({
+          type: 'error',
+          message:
+            err.response?.data?.message || err.message || 'Failed to set password.',
+        });
+      } finally {
+        setPasswordSaving(false);
+        setGoogleVerifying(false);
+        pendingGoogleToken.current = null;
+      }
+    },
+    [newPassword, confirmPassword, user, updateUser],
+  );
+
+  // useGoogleLogin triggers the Google OAuth popup and returns an access_token
+  // once the user confirms. We pass it to our backend which verifies it via
+  // Google's userinfo endpoint.
+  const triggerGoogleVerify = useGoogleLogin({
+    onSuccess: async (tokenResponse) => {
+      pendingGoogleToken.current = tokenResponse.access_token;
+      await submitWithGoogleToken(tokenResponse.access_token);
+    },
+    onError: () => {
+      setGoogleVerifying(false);
+      setPasswordFeedback({
+        type: 'error',
+        message: 'Google sign-in was cancelled or failed. Please try again.',
+      });
+    },
+    flow: 'implicit',
+    prompt: 'select_account',
+  });
 
   // ── Danger zone state ──────────────────────────────────────────────────────
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -303,11 +364,86 @@ export default function Settings() {
       {/* ── Security ─────────────────────────────────────────────────────── */}
       <Card>
         <SectionHeading icon={Lock} title={t.security} />
-        {user?.googleId && !user?.password ? (
-          <p className="text-sm text-gray-500">
-            Your account uses Google sign-in. Password change is not available.
-          </p>
+        {/* ── Branch A: Google account — set/reset password via Google re-auth ── */}
+        {user?.googleId ? (
+          <div className="space-y-4">
+            {/* Status badge */}
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">
+                <svg className="h-3.5 w-3.5" viewBox="0 0 48 48" fill="none">
+                  <path fill="#4285F4" d="M44.5 20H24v8.5h11.7C34.2 33.3 29.6 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3 0 5.8 1.1 7.9 2.9l6.1-6.1C34.3 6.5 29.4 4.5 24 4.5 12.7 4.5 3.5 13.7 3.5 25S12.7 45.5 24 45.5c10.7 0 20-8 20-20.5 0-1.4-.1-2.7-.5-5z"/>
+                </svg>
+                {t.googleSignInBadge}
+              </span>
+              {user?.hasLocalPassword && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+                  <CheckCircle className="h-3 w-3" />
+                  Local password set
+                </span>
+              )}
+            </div>
+            <p className="text-sm text-gray-500">
+              Verify your Google account to {user?.hasLocalPassword ? 'reset' : 'set'} your
+              JanSamadhan login password — no old password required.
+            </p>
+
+            {/* Password fields */}
+            <div className="space-y-4">
+              <PasswordField
+                label={t.newPassword}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                autoComplete="new-password"
+                placeholder={t.placeholderNewPassword}
+              />
+              <PasswordField
+                label={t.confirmPassword}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                autoComplete="new-password"
+                placeholder={t.placeholderConfirmPassword}
+              />
+            </div>
+
+            {/* Single action button — validates locally, then opens Google popup */}
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={passwordSaving || googleVerifying}
+                onClick={() => {
+                  setPasswordFeedback(null);
+                  if (newPassword.length < 8) {
+                    setPasswordFeedback({ type: 'error', message: 'Password must be at least 8 characters.' });
+                    return;
+                  }
+                  if (newPassword !== confirmPassword) {
+                    setPasswordFeedback({ type: 'error', message: 'Passwords do not match.' });
+                    return;
+                  }
+                  setGoogleVerifying(true);
+                  triggerGoogleVerify();
+                }}
+                className="inline-flex items-center gap-2.5 rounded-lg border border-gray-300 bg-white px-5 py-2.5 text-sm font-semibold text-gray-700 shadow-sm transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {(passwordSaving || googleVerifying) ? (
+                  <LoaderCircle className="h-4 w-4 animate-spin text-blue-600" />
+                ) : (
+                  <svg className="h-4 w-4" viewBox="0 0 48 48" fill="none">
+                    <path fill="#4285F4" d="M44.5 20H24v8.5h11.7C34.2 33.3 29.6 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3 0 5.8 1.1 7.9 2.9l6.1-6.1C34.3 6.5 29.4 4.5 24 4.5 12.7 4.5 3.5 13.7 3.5 25S12.7 45.5 24 45.5c10.7 0 20-8 20-20.5 0-1.4-.1-2.7-.5-5z"/>
+                  </svg>
+                )}
+                {googleVerifying
+                  ? 'Verifying with Google…'
+                  : passwordSaving
+                    ? 'Saving…'
+                    : `Verify with Google & ${user?.hasLocalPassword ? 'Reset' : 'Set'} Password`}
+              </button>
+            </div>
+
+            <Feedback {...(passwordFeedback || {})} message={passwordFeedback?.message} />
+          </div>
         ) : (
+          /* ── Branch B: account already has a local password ──────────── */
           <form onSubmit={handlePasswordChange} className="space-y-4" lang={lang}>
             <PasswordField
               label={t.currentPassword}

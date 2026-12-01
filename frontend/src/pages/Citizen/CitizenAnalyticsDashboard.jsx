@@ -76,10 +76,14 @@ export default function CitizenAnalyticsDashboard() {
   }, [user?._id]);
 
   // ── Derived metrics from real activity feed ──────────────────────────────
+  // activityFeed contains only the logged-in user's own reported issues.
   const totalReported = activityFeed.length;
   const pending       = activityFeed.filter((i) => i.status === 'Live').length;
   const inProgress    = activityFeed.filter((i) => i.status === 'Pending_Validation').length;
-  const resolved      = activityFeed.filter((i) => i.status === 'Solved').length;
+  // Normalise: DB stores 'Solved'; guard against a future 'Resolved' variant too.
+  const resolved      = activityFeed.filter(
+    (i) => i.status === 'Solved' || (i.status || '').toLowerCase() === 'resolved'
+  ).length;
   const points        = profileData?.totalPoints ?? 0;
 
   // ── Render ────────────────────────────────────────────────────────────────
@@ -103,6 +107,9 @@ export default function CitizenAnalyticsDashboard() {
         <div>
           <h1 className="text-2xl font-bold text-gray-900">{t.dashTitle}</h1>
           <p className="mt-1 text-sm text-gray-500">{t.dashSubheader}</p>
+          <p className="mt-0.5 text-xs font-medium text-brand-600">
+            Showing your personal reports only
+          </p>
         </div>
         <Link
           to="/report"

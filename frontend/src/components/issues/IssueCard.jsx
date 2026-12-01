@@ -246,7 +246,10 @@ export default function IssueCard({ issue, onVote, currentUserId, userRole, onVa
 
   const handleShare = async () => {
     const issueIdVal = issue._id || issue.id;
-    const shareUrl  = `${window.location.origin}/issues/${issueIdVal}`;
+    // Prefer an explicit public URL env var so shared links always point to the
+    // production deployment, not a stale Vercel preview or localhost.
+    const base     = (import.meta.env.VITE_PUBLIC_URL || window.location.origin).replace(/\/$/, '');
+    const shareUrl = `${base}/issues/${issueIdVal}`;
     const shareData = {
       title: `JanSamadhan Issue #${String(issueIdVal).slice(-6).toUpperCase()}`,
       text:  `Check out this civic issue: "${issue.title}"`,

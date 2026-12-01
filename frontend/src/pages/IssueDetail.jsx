@@ -4,7 +4,7 @@ import {
   ArrowLeft, MapPin, Clock, AlertTriangle,
   CheckCircle, XCircle, LoaderCircle, Zap,
   ArrowUp, ArrowDown, User, Upload, X,
-  ShieldCheck, ShieldAlert, ChevronDown, ChevronUp,
+  ShieldCheck, ShieldAlert, ChevronDown, ChevronUp, Share2,
 } from 'lucide-react';
 import api from '../lib/api';
 import Loader from '../components/Loader';
@@ -71,6 +71,7 @@ export default function IssueDetail() {
   const [remarks, setRemarks]               = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [resolveError, setResolveError] = useState('');
+  const [copiedShare, setCopiedShare]   = useState(false);
 
   // ── Audit trail state ──────────────────────────────────────────────────────
   const [auditOpen, setAuditOpen]     = useState(false);
@@ -170,6 +171,24 @@ export default function IssueDetail() {
     const dataUrl = await readFileAsDataUrl(finalFile);
     setRepairImageUrl(dataUrl);
     setPreviewUrl(dataUrl);
+  };
+
+  const handleShare = async () => {
+    const issueIdVal = issue?._id || issue?.id;
+    const base       = (import.meta.env.VITE_PUBLIC_URL || window.location.origin).replace(/\/$/, '');
+    const shareUrl   = `${base}/issues/${issueIdVal}`;
+    const shareData  = {
+      title: `JanSamadhan Issue #${String(issueIdVal).slice(-6).toUpperCase()}`,
+      text:  issue?.title ? `"${issue.title}" — reported on JanSamadhan` : 'Civic issue reported on JanSamadhan',
+      url:   shareUrl,
+    };
+    if (navigator.share) {
+      try { await navigator.share(shareData); } catch { /* user cancelled */ }
+    } else {
+      navigator.clipboard.writeText(shareUrl).catch(() => {});
+      setCopiedShare(true);
+      setTimeout(() => setCopiedShare(false), 2000);
+    }
   };
 
   const closeResolveModal = () => {
@@ -493,6 +512,20 @@ export default function IssueDetail() {
               Sign in to vote
             </Link>
           )}
+
+          {/* Share button */}
+          <button
+            type="button"
+            onClick={handleShare}
+            className={`ml-auto flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+              copiedShare
+                ? 'border-green-200 bg-green-50 text-green-700'
+                : 'border-slate-200 bg-slate-50 text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <Share2 className="h-3.5 w-3.5" />
+            {copiedShare ? 'Link copied!' : 'Share'}
+          </button>
         </div>
 
         {/* Validation bar */}

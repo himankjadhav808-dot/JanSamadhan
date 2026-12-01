@@ -98,9 +98,9 @@ export function AuthProvider({ children }) {
   );
 
   const logout = useCallback(() => {
+    // Remove only JanSamadhan keys — don't nuke unrelated localStorage entries
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
-    localStorage.clear();
     sessionStorage.clear();
     setUser(null);
     window.location.href = '/login';

@@ -1,9 +1,12 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const { OAuth2Client } = require('google-auth-library');
 const { User } = require('../models');
 const { Issue } = require('../models');
 const { Resolution } = require('../models');
 const asyncHandler = require('../utils/asyncHandler');
+
+const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
 exports.getUserProfile = asyncHandler(async (req, res) => {
   const { id } = req.params;
@@ -116,7 +119,7 @@ exports.updateProfile = asyncHandler(async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// PUT /api/user/change-password  — verify current, hash and save new
+// PUT /api/users/change-password  — verify current, hash and save new
 // ---------------------------------------------------------------------------
 exports.changePassword = asyncHandler(async (req, res) => {
   const { currentPassword, newPassword } = req.body;
@@ -137,10 +140,12 @@ exports.changePassword = asyncHandler(async (req, res) => {
     throw new Error('User not found');
   }
 
-  // Google-only accounts have no password set
+  // Google-only accounts have no password hash — they must use setPassword instead
   if (!user.password) {
     res.status(400);
-    throw new Error('This account uses Google sign-in and does not have a password to change.');
+    throw new Error(
+      'This account has no local password yet. Use "Set Local Password" to add one.'
+    );
   }
 
   const isMatch = await bcrypt.compare(currentPassword, user.password);
@@ -149,10 +154,136 @@ exports.changePassword = asyncHandler(async (req, res) => {
     throw new Error('Current password is incorrect');
   }
 
-  user.password = newPassword; // pre-save hook will hash it
+  user.password = newPassword; // pre-save hook hashes it
   await user.save();
 
   res.status(200).json({ success: true, message: 'Password updated successfully.' });
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/users/set-password
+// First-time local password for Google-linked accounts that have no password.
+// No currentPassword required — the Google credential already proves identity.
+// ---------------------------------------------------------------------------
+exports.setPassword = asyncHandler(async (req, res) => {
+  const { newPassword, confirmPassword } = req.body;
+
+  if (!newPassword || !confirmPassword) {
+    res.status(400);
+    throw new Error('newPassword and confirmPassword are required');
+  }
+
+  if (newPassword.length < 8) {
+    res.status(400);
+    throw new Error('Password must be at least 8 characters');
+  }
+
+  if (newPassword !== confirmPassword) {
+    res.status(400);
+    throw new Error('Passwords do not match');
+  }
+
+  const user = await User.findById(req.user._id).select('+password');
+  if (!user) {
+    res.status(404);
+    throw new Error('User not found');
+  }
+
+  // Guard: this endpoint is only for accounts that genuinely have no password yet.
+  // If a password already exists, the client should use change-password instead.
+  if (user.password) {
+    res.status(400);
+    throw new Error(
+      'A local password already exists. Use "Change Password" to update it.'
+    );
+  }
+
+  user.password = newPassword; // pre-save hook hashes it
+  await user.save();
+
+  // Return the updated user object so the frontend can refresh hasLocalPassword in state
+  const doc = user.toObject();
+  doc.hasLocalPassword = true;
+  delete doc.password;
+
+  res.status(200).json({
+    success: true,
+    message: 'Local password set. You can now sign in with email and password.',
+    user: doc,
+  });
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/users/reset-password-google
+// Set OR reset the local password for a Google-linked account by re-verifying
+// a fresh Google access token via the userinfo endpoint.
+// No currentPassword required — Google verification proves identity.
+// Works whether a password hash already exists or not.
+// ---------------------------------------------------------------------------
+exports.resetPasswordWithGoogle = asyncHandler(async (req, res) => {
+  const { googleAccessToken, newPassword, confirmPassword } = req.body;
+
+  if (!googleAccessToken || !newPassword || !confirmPassword) {
+    res.status(400);
+    throw new Error('googleAccessToken, newPassword, and confirmPassword are required');
+  }
+
+  if (newPassword.length < 8) {
+    res.status(400);
+    throw new Error('Password must be at least 8 characters');
+  }
+
+  if (newPassword !== confirmPassword) {
+    res.status(400);
+    throw new Error('Passwords do not match');
+  }
+
+  // Verify the access token by calling Google's userinfo endpoint.
+  // This confirms the token is valid and returns the authenticated email.
+  let googleEmail;
+  try {
+    const response = await fetch(
+      `https://www.googleapis.com/oauth2/v3/userinfo`,
+      { headers: { Authorization: `Bearer ${googleAccessToken}` } }
+    );
+    if (!response.ok) throw new Error('Userinfo request failed');
+    const info = await response.json();
+    googleEmail = info.email;
+  } catch {
+    res.status(401);
+    throw new Error('Google verification failed — please try again');
+  }
+
+  if (!googleEmail) {
+    res.status(401);
+    throw new Error('Google did not return an email address');
+  }
+
+  // The verified Google email must match the authenticated user's email.
+  if (googleEmail.toLowerCase().trim() !== (req.user.email || '').toLowerCase().trim()) {
+    res.status(403);
+    throw new Error('Google account email does not match your JanSamadhan account');
+  }
+
+  const user = await User.findById(req.user._id).select('+password');
+  if (!user) {
+    res.status(404);
+    throw new Error('User not found');
+  }
+
+  // Set the password unconditionally — covers both first-time set and reset
+  user.password = newPassword; // pre-save hook hashes it
+  await user.save();
+
+  const doc = user.toObject();
+  doc.hasLocalPassword = true;
+  delete doc.password;
+
+  res.status(200).json({
+    success: true,
+    message: 'Password updated successfully. You can now sign in with Google or email & password.',
+    user: doc,
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -1,15 +1,18 @@
 const crypto = require('crypto');
-const nodemailer = require('nodemailer');
 const { OAuth2Client } = require('google-auth-library');
 const { User } = require('../models');
 const { USER_ROLES, DEPARTMENTS } = require('../constants');
 const generateToken = require('../utils/generateToken');
 const asyncHandler = require('../utils/asyncHandler');
+const sendEmail = require('../utils/sendEmail');
 
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
 const sanitizeUser = (user) => {
   const doc = user.toObject ? user.toObject() : user;
+  // Expose whether a local password hash exists BEFORE stripping the field,
+  // so the frontend can branch between "Set Local Password" and "Change Password".
+  doc.hasLocalPassword = Boolean(doc.password);
   delete doc.password;
   return doc;
 };
@@ -137,30 +140,6 @@ exports.googleLogin = asyncHandler(async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// Nodemailer transporter — uses SMTP env vars (falls back to Ethereal in dev)
-// ---------------------------------------------------------------------------
-const createTransporter = async () => {
-  if (process.env.SMTP_HOST) {
-    return nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port: Number(process.env.SMTP_PORT) || 587,
-      secure: process.env.SMTP_SECURE === 'true',
-      auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASS,
-      },
-    });
-  }
-  // Development fallback: auto-generate an Ethereal test account
-  const testAccount = await nodemailer.createTestAccount();
-  return nodemailer.createTransport({
-    host: 'smtp.ethereal.email',
-    port: 587,
-    auth: { user: testAccount.user, pass: testAccount.pass },
-  });
-};
-
-// ---------------------------------------------------------------------------
 // POST /api/auth/forgot-password
 // ---------------------------------------------------------------------------
 exports.forgotPassword = asyncHandler(async (req, res) => {
@@ -199,10 +178,8 @@ exports.forgotPassword = asyncHandler(async (req, res) => {
   const resetUrl = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/reset-password/${rawToken}`;
 
   try {
-    const transporter = await createTransporter();
-    const info = await transporter.sendMail({
-      from: process.env.SMTP_FROM || '"JanSamadhan" <no-reply@jansamadhan.app>',
-      to: user.email,
+    await sendEmail({
+      to:      user.email,
       subject: 'Reset your JanSamadhan password',
       html: `
         <p>Hi ${user.name},</p>
@@ -212,11 +189,6 @@ exports.forgotPassword = asyncHandler(async (req, res) => {
       `,
       text: `Reset your password: ${resetUrl}\n\nLink expires in 1 hour.`,
     });
-
-    // In development, log the Ethereal preview URL so you can inspect the email
-    if (!process.env.SMTP_HOST) {
-      console.log('[Dev] Password reset email preview:', nodemailer.getTestMessageUrl(info));
-    }
   } catch (emailErr) {
     // Roll back token so the user can try again
     user.resetPasswordToken = undefined;
@@ -323,10 +295,8 @@ exports.forgotPasswordOtp = asyncHandler(async (req, res) => {
   await user.save({ validateBeforeSave: false });
 
   try {
-    const transporter = await createTransporter();
-    const info = await transporter.sendMail({
-      from: process.env.SMTP_FROM || '"JanSamadhan" <no-reply@jansamadhan.app>',
-      to: user.email,
+    await sendEmail({
+      to:      user.email,
       subject: `${otp} is your JanSamadhan password reset OTP`,
       html: `
         <p>Hi ${user.name},</p>
@@ -336,11 +306,6 @@ exports.forgotPasswordOtp = asyncHandler(async (req, res) => {
       `,
       text: `Your JanSamadhan password reset OTP: ${otp}\n\nExpires in 10 minutes.`,
     });
-
-    if (!process.env.SMTP_HOST) {
-      console.log(`[Dev] OTP for ${user.email}: ${otp}`);
-      console.log('[Dev] Email preview:', nodemailer.getTestMessageUrl(info));
-    }
   } catch (emailErr) {
     user.otpCode = undefined;
     user.otpExpires = undefined;
