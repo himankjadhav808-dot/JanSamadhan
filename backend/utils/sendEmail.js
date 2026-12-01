@@ -3,19 +3,11 @@
 /**
  * sendEmail({ to, subject, html, text })
  *
- * Priority:
- *   1. Resend HTTPS API  — when RESEND_API_KEY is set.
- *      Uses fetch() over port 443 so it works on Render where outbound SMTP
- *      ports 25 / 465 / 587 are blocked.
- *      "from" defaults to the Resend sandbox address (onboarding@resend.dev)
- *      which works without a verified domain.  Set RESEND_FROM in your env
- *      to override with a verified sender address.
- *
- *   2. Nodemailer SMTP   — when SMTP_HOST is set (Gmail, Brevo, etc.).
- *      Used for local dev with a real SMTP relay.
- *
- *   3. Ethereal          — dev-only auto-generated test inbox when neither
- *      RESEND_API_KEY nor SMTP_HOST is set.  Preview URL logged to console.
+ * Delivery priority (first matching env var wins):
+ *   1. Brevo  HTTPS API  — when BREVO_API_KEY  is set  (port 443, Render-safe)
+ *   2. Resend HTTPS API  — when RESEND_API_KEY is set  (port 443, Render-safe)
+ *   3. Nodemailer SMTP   — when SMTP_HOST      is set  (local dev / VPS)
+ *   4. Ethereal          — dev-only auto inbox when nothing else is configured
  *
  * Throws an Error on delivery failure so callers can roll back state and
  * return a 500 to the client rather than silently swallowing the error.
@@ -24,20 +16,65 @@
 const nodemailer = require('nodemailer');
 
 // ---------------------------------------------------------------------------
-// Resend HTTPS API
+// Priority 1 — Brevo transactional API (https://api.brevo.com/v3/smtp/email)
+// ---------------------------------------------------------------------------
+async function sendViaBrevo({ to, subject, html, text }) {
+  const apiKey      = process.env.BREVO_API_KEY.trim();
+  const senderEmail = (process.env.BREVO_SENDER_EMAIL || '').trim();
+  const senderName  = (process.env.BREVO_SENDER_NAME  || 'JanSamadhan').trim();
+
+  if (!senderEmail) {
+    throw new Error(
+      '[sendEmail] BREVO_SENDER_EMAIL is not set. ' +
+      'Add a verified sender address to your environment variables.'
+    );
+  }
+
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'api-key':      apiKey,
+      'Content-Type': 'application/json',
+      'Accept':       'application/json',
+    },
+    body: JSON.stringify({
+      sender:      { name: senderName, email: senderEmail },
+      to:          [{ email: to }],
+      subject,
+      htmlContent: html,
+      textContent: text,
+    }),
+  });
+
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`;
+    try {
+      const json = await response.json();
+      detail = `HTTP ${response.status} — ${json.message || JSON.stringify(json)}`;
+    } catch {
+      const raw = await response.text().catch(() => '(no body)');
+      detail = `HTTP ${response.status} — ${raw}`;
+    }
+    throw new Error(`[sendEmail] Brevo API error: ${detail}`);
+  }
+
+  const data = await response.json().catch(() => ({}));
+  console.log(`[sendEmail] Sent via Brevo to ${to} (messageId: ${data.messageId || 'n/a'})`);
+}
+
+// ---------------------------------------------------------------------------
+// Priority 2 — Resend transactional API (https://api.resend.com/emails)
 // ---------------------------------------------------------------------------
 async function sendViaResend({ to, subject, html, text }) {
-  const apiKey = process.env.RESEND_API_KEY;
-  // Use a verified "from" when available; fall back to Resend sandbox sender.
-  const from =
-    process.env.RESEND_FROM ||
-    process.env.SMTP_FROM    ||
+  const apiKey = process.env.RESEND_API_KEY.trim();
+  const from   =
+    (process.env.RESEND_FROM || process.env.SMTP_FROM || '').trim() ||
     'JanSamadhan <onboarding@resend.dev>';
 
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${apiKey}`,
+      Authorization:  `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ from, to, subject, html, text }),
@@ -45,15 +82,15 @@ async function sendViaResend({ to, subject, html, text }) {
 
   if (!response.ok) {
     const body = await response.text().catch(() => '(no body)');
-    throw new Error(`Resend API error ${response.status}: ${body}`);
+    throw new Error(`[sendEmail] Resend API error ${response.status}: ${body}`);
   }
 
   const data = await response.json().catch(() => ({}));
-  console.log(`[sendEmail] Resend delivery accepted — id: ${data.id ?? 'unknown'}`);
+  console.log(`[sendEmail] Sent via Resend to ${to} (id: ${data.id ?? 'unknown'})`);
 }
 
 // ---------------------------------------------------------------------------
-// Nodemailer SMTP or Ethereal fallback
+// Priority 3 — Nodemailer SMTP  |  Priority 4 — Ethereal (dev fallback)
 // ---------------------------------------------------------------------------
 async function sendViaNodemailer({ to, subject, html, text }) {
   let transporter;
@@ -79,25 +116,24 @@ async function sendViaNodemailer({ to, subject, html, text }) {
   }
 
   const from =
-    process.env.SMTP_FROM ||
-    process.env.SMTP_USER  ||
+    (process.env.SMTP_FROM || process.env.SMTP_USER || '').trim() ||
     '"JanSamadhan" <no-reply@jansamadhan.app>';
 
   const info = await transporter.sendMail({ from, to, subject, html, text });
 
   if (!process.env.SMTP_HOST) {
-    // Log the Ethereal preview URL in development
     console.log('[sendEmail] Ethereal preview:', nodemailer.getTestMessageUrl(info));
+  } else {
+    console.log(`[sendEmail] Sent via SMTP to ${to}`);
   }
 }
 
 // ---------------------------------------------------------------------------
-// Public entry point
+// Public entry point — dispatches to the first configured provider
 // ---------------------------------------------------------------------------
 async function sendEmail({ to, subject, html, text }) {
-  if (process.env.RESEND_API_KEY) {
-    return sendViaResend({ to, subject, html, text });
-  }
+  if (process.env.BREVO_API_KEY)  return sendViaBrevo({ to, subject, html, text });
+  if (process.env.RESEND_API_KEY) return sendViaResend({ to, subject, html, text });
   return sendViaNodemailer({ to, subject, html, text });
 }
 

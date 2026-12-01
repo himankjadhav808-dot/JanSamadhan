@@ -241,12 +241,15 @@ exports.resetPassword = asyncHandler(async (req, res) => {
 // POST /api/auth/forgot-password-otp
 // ---------------------------------------------------------------------------
 exports.forgotPasswordOtp = asyncHandler(async (req, res) => {
-  const { email, role } = req.body;
+  const { role } = req.body;
+  const normalizedEmail = (req.body.email || '').trim().toLowerCase();
 
-  if (!email || !role) {
+  if (!normalizedEmail || !role) {
     res.status(400);
     throw new Error('Email and role are required');
   }
+
+  console.log(`[forgotPasswordOtp] Email: ${normalizedEmail}, role: ${role}`);
 
   // Generic response to prevent account enumeration
   const genericResponse = {
@@ -272,9 +275,11 @@ exports.forgotPasswordOtp = asyncHandler(async (req, res) => {
 
   // Strictly match email AND role — no cross-portal resets
   const user = await User.findOne({
-    email: email.toLowerCase().trim(),
+    email: normalizedEmail,
     role: { $in: roleFilter },
   }).select('+otpCode +otpExpires');
+
+  console.log(`[forgotPasswordOtp] userFound: ${Boolean(user)}`);
 
   if (!user) {
     // Return generic response to prevent account enumeration
@@ -294,6 +299,8 @@ exports.forgotPasswordOtp = asyncHandler(async (req, res) => {
   user.otpExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
   await user.save({ validateBeforeSave: false });
 
+  console.log(`[forgotPasswordOtp] OTP generated for ${normalizedEmail}, sending email…`);
+
   try {
     await sendEmail({
       to:      user.email,
@@ -306,13 +313,13 @@ exports.forgotPasswordOtp = asyncHandler(async (req, res) => {
       `,
       text: `Your JanSamadhan password reset OTP: ${otp}\n\nExpires in 10 minutes.`,
     });
+    console.log(`[forgotPasswordOtp] Email sent successfully to ${normalizedEmail}`);
   } catch (emailErr) {
     user.otpCode = undefined;
     user.otpExpires = undefined;
     await user.save({ validateBeforeSave: false });
-    console.error('Failed to send OTP email:', emailErr.message);
-    res.status(500);
-    throw new Error('Failed to send OTP. Please try again later.');
+    console.error(`[forgotPasswordOtp] Failed to send OTP email to ${normalizedEmail}:`, emailErr.message);
+    return res.status(500).json({ success: false, message: 'Failed to send OTP. Please try again later.' });
   }
 
   res.status(200).json(genericResponse);
