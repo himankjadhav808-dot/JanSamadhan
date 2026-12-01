@@ -286,10 +286,16 @@ exports.forgotPasswordOtp = asyncHandler(async (req, res) => {
     return res.status(200).json(genericResponse);
   }
 
-  // Google-only accounts have no password to reset
+  // // Google-only accounts have no password to reset
+  // if (user.googleId && !user.password) {
+  //   // Return generic response to prevent account enumeration
+  //   return res.status(200).json(genericResponse);
+  // }
+
+  // Allow Google-linked accounts without a local password to receive an OTP
+  // so they can set or reset a local password via the OTP reset flow.
   if (user.googleId && !user.password) {
-    // Return generic response to prevent account enumeration
-    return res.status(200).json(genericResponse);
+    console.log(`[forgotPasswordOtp] Google-only user ${normalizedEmail} proceeding with OTP password setup/reset`);
   }
 
   // Generate a cryptographically secure 6-digit OTP
