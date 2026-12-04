@@ -70,11 +70,19 @@ exports.resolveIssue = asyncHandler(async (req, res) => {
     throw new Error('resolutionImageUrl is required');
   }
 
+  // Explicit location guard — must come before parseCoordinate so the
+  // user-facing message is clear when lat/lng are simply absent.
+  if (longitude === undefined || longitude === null || longitude === '' ||
+      latitude  === undefined || latitude  === null || latitude  === '') {
+    res.status(400);
+    throw new Error('Location access is required to resolve an issue.');
+  }
+
   const lng = parseCoordinate(longitude, 'longitude');
   const lat = parseCoordinate(latitude, 'latitude');
   if (lng.error || lat.error) {
     res.status(400);
-    throw new Error(lng.error || lat.error);
+    throw new Error('Location access is required to resolve an issue.');
   }
 
   if (lng.value < -180 || lng.value > 180 || lat.value < -90 || lat.value > 90) {

@@ -1017,6 +1017,8 @@ exports.getMyIssues = asyncHandler(async (req, res) => {
     netScore: (issue.upvotes?.length || 0) - (issue.downvotes?.length || 0),
   }));
 
+  console.log(`[getMyIssues] role=${role} scope=${scope} userId=${user._id} matched=${result.length} issues`);
+
   res.status(200).json({
     success: true,
     count: result.length,
