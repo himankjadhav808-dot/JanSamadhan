@@ -234,7 +234,7 @@ export default function ResolveIssue() {
           </Link>
           <button
             type="submit"
-            disabled={submitting || issue.status !== 'Live'}
+            disabled={submitting || (issue.status !== 'Live' && issue.status !== 'Escalated')}
             className="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
           >
             {submitting && <LoaderCircle className="h-4 w-4 animate-spin" />}

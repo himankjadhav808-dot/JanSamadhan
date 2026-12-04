@@ -155,7 +155,7 @@ export default function IssueCard({ issue, onVote, currentUserId, userRole, onVa
   // Falls back to backend-stored slaReason when available; otherwise uses
   // the client-side lookup so older issues (pre-slaReason) still show copy.
   const SLA_DETAILS = {
-    Sanitation:   { timeline: '24 Hours',           reason: 'Routine sanitation crew dispatch; no heavy materials or engineering tenders required.' },
+    Sanitation:   { timeline: '48 Hours',           reason: 'Requires sanitation crew scheduling, waste collection vehicles, and route coordination.' },
     Traffic:      { timeline: '24 Hours',           reason: 'High-priority public safety clearance and traffic signal restoration.' },
     Streetlights: { timeline: '48 Hours',           reason: 'Requires electrical maintenance van and standard spare parts replacement.' },
     Electricity:  { timeline: '48 Hours',           reason: 'Requires electrical maintenance van and standard spare parts replacement.' },
@@ -468,19 +468,27 @@ export default function IssueCard({ issue, onVote, currentUserId, userRole, onVa
           {(issue.slaDeadline || issue.resolvedAt) && (
             <div className="relative">
               {issue.status === 'Solved' ? (
-                <button
-                  type="button"
-                  onClick={() => setShowSlaInfo((v) => !v)}
-                  className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition hover:opacity-80 ${
-                    issue.resolvedAt && issue.slaDeadline && new Date(issue.resolvedAt) > new Date(issue.slaDeadline)
-                      ? 'border-orange-300 bg-orange-50 text-orange-700'
-                      : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                  }`}
-                >
-                  <CheckCircle2 className="h-2.5 w-2.5" />
-                  {getResolutionBadgeText(issue)}
-                  <span className="ml-0.5 text-[9px] opacity-60">ⓘ</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowSlaInfo((v) => !v)}
+                    className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition hover:opacity-80 ${
+                      issue.resolvedAt && issue.slaDeadline && new Date(issue.resolvedAt) > new Date(issue.slaDeadline)
+                        ? 'border-orange-300 bg-orange-50 text-orange-700'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                    }`}
+                  >
+                    <CheckCircle2 className="h-2.5 w-2.5" />
+                    {getResolutionBadgeText(issue)}
+                    <span className="ml-0.5 text-[9px] opacity-60">ⓘ</span>
+                  </button>
+                  {/* Solved Late amber badge — shown when resolved after SLA deadline */}
+                  {(issue.resolvedLate || (issue.resolvedAt && issue.slaDeadline && new Date(issue.resolvedAt) > new Date(issue.slaDeadline))) && (
+                    <span className="ml-1 inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
+                      ⏱ Solved Late
+                    </span>
+                  )}
+                </>
               ) : slaLabel ? (
                 <button
                   type="button"

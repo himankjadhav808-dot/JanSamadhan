@@ -10,7 +10,7 @@ const notificationSchema = new mongoose.Schema(
     },
     type: {
       type: String,
-      enum: ['resolved', 'upvote', 'sla', 'escalated', 'comment', 'system', 'fix_submitted'],
+      enum: ['resolved', 'upvote', 'sla', 'escalated', 'comment', 'system', 'fix_submitted', 'new_issue', 'sla_escalation'],
       default: 'system',
     },
     text: {

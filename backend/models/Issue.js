@@ -131,6 +131,17 @@ const issueSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Set true when the issue is resolved after its SLA deadline was missed
+    resolvedLate: {
+      type: Boolean,
+      default: false,
+    },
+    // Set true once the SLA worker has fired super-admin notifications so it
+    // never re-fires on subsequent 15-minute worker runs
+    escalationNotified: {
+      type: Boolean,
+      default: false,
+    },
     isDuplicate: {
       type: Boolean,
       default: false,

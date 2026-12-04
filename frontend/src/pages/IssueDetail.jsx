@@ -379,6 +379,15 @@ export default function IssueDetail() {
                 {issue.clusterCount} Reports Merged
               </span>
             )}
+            {/* Solved Late badge — shown when resolved after SLA deadline */}
+            {issue.status === 'Solved' && (
+              issue.resolvedLate ||
+              (issue.resolvedAt && issue.slaDeadline && new Date(issue.resolvedAt) > new Date(issue.slaDeadline))
+            ) && (
+              <span className="flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700">
+                ⏱ Solved Late
+              </span>
+            )}
           </div>
         </div>
 
@@ -582,17 +591,33 @@ export default function IssueDetail() {
         )}
       </div>
 
-      {isAuthority && issue.status === 'Live' && (
-        <div className="space-y-4 rounded-3xl border border-emerald-200/80 bg-emerald-50 p-5 shadow-sm sm:p-6">
+      {isAuthority && (issue.status === 'Live' || issue.status === 'Escalated') && (
+        <div className={`space-y-4 rounded-3xl border p-5 shadow-sm sm:p-6 ${
+          issue.status === 'Escalated'
+            ? 'border-amber-300/80 bg-amber-50'
+            : 'border-emerald-200/80 bg-emerald-50'
+        }`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="rounded-2xl bg-emerald-600 p-2.5 text-white shadow-sm">
+              <div className={`rounded-2xl p-2.5 text-white shadow-sm ${
+                issue.status === 'Escalated' ? 'bg-amber-500' : 'bg-emerald-600'
+              }`}>
                 <ShieldCheck className="h-6 w-6" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-emerald-900">Department Resolution Control</h3>
-                <p className="text-xs font-medium text-emerald-700">
-                  As an authorized official, you can submit proof of repair. GPS must match the original site (within 100m).
+                <h3 className={`text-base font-bold ${
+                  issue.status === 'Escalated' ? 'text-amber-900' : 'text-emerald-900'
+                }`}>
+                  {issue.status === 'Escalated'
+                    ? '⚠️ Escalated — SLA Breached'
+                    : 'Department Resolution Control'}
+                </h3>
+                <p className={`text-xs font-medium ${
+                  issue.status === 'Escalated' ? 'text-amber-700' : 'text-emerald-700'
+                }`}>
+                  {issue.status === 'Escalated'
+                    ? 'This issue exceeded its SLA deadline. Resolve it immediately — it will be marked Solved Late.'
+                    : 'As an authorized official, you can submit proof of repair. GPS must match the original site (within 100m).'}
                 </p>
               </div>
             </div>
@@ -602,7 +627,11 @@ export default function IssueDetail() {
                 setResolveError('');
                 setShowResolveModal(true);
               }}
-              className="flex items-center gap-2 rounded-2xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white shadow-md transition-all hover:bg-emerald-700 active:scale-95"
+              className={`flex items-center gap-2 rounded-2xl px-5 py-2.5 text-xs font-bold text-white shadow-md transition-all active:scale-95 ${
+                issue.status === 'Escalated'
+                  ? 'bg-amber-500 hover:bg-amber-600'
+                  : 'bg-emerald-600 hover:bg-emerald-700'
+              }`}
             >
               <CheckCircle className="h-4 w-4" />
               Resolve Issue

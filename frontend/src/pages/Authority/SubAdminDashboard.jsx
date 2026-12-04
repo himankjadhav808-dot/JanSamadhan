@@ -13,9 +13,10 @@ const SORT_OPTIONS = [
 ];
 
 const STATUS_STYLES = {
-  Live: 'bg-blue-50 text-blue-700',
+  Live:               'bg-blue-50 text-blue-700',
   Pending_Validation: 'bg-amber-50 text-amber-700',
-  Solved: 'bg-green-50 text-green-700',
+  Solved:             'bg-green-50 text-green-700',
+  Escalated:          'bg-red-50 text-red-700',
 };
 
 function shortId(id) {
@@ -167,12 +168,16 @@ export default function SubAdminDashboard() {
                       </td>
                       <td className="px-4 py-3 text-slate-600">{formatDate(issue.createdAt)}</td>
                       <td className="px-4 py-3">
-                        {issue.status === 'Live' ? (
+                        {(issue.status === 'Live' || issue.status === 'Escalated') ? (
                           <Link
                             to={`/authority/resolve/${issue._id}`}
-                            className="inline-flex rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
+                            className={`inline-flex rounded-lg px-3 py-1.5 text-xs font-semibold text-white ${
+                              issue.status === 'Escalated'
+                                ? 'bg-amber-500 hover:bg-amber-600'
+                                : 'bg-brand-600 hover:bg-brand-700'
+                            }`}
                           >
-                            Resolve Issue
+                            {issue.status === 'Escalated' ? '⚠️ Resolve (Late)' : 'Resolve Issue'}
                           </Link>
                         ) : (
                           <span className="text-xs text-slate-400">No action</span>

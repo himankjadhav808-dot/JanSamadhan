@@ -15,6 +15,7 @@ const STATUS_CFG = {
   Live:               { label: 'Live',       pill: 'bg-blue-50 text-blue-600 border border-blue-200',   icon: AlertTriangle, dot: 'bg-blue-500'   },
   Pending_Validation: { label: 'In Progress',pill: 'bg-amber-50 text-amber-700 border border-amber-200',icon: Clock,         dot: 'bg-amber-500'  },
   Solved:             { label: 'Resolved',   pill: 'bg-green-50 text-green-700 border border-green-200',icon: CheckCircle2,  dot: 'bg-green-500'  },
+  Escalated:          { label: 'Escalated',  pill: 'bg-red-50 text-red-700 border border-red-200',      icon: AlertTriangle, dot: 'bg-red-500'    },
 };
 
 function normalizeRole(role) {
@@ -214,7 +215,7 @@ export default function MyReports() {
             const cfg  = STATUS_CFG[issue.status] || STATUS_CFG.Live;
             const id   = issue._id || issue.id;
             const shortId = String(id).slice(-8).toUpperCase();
-            const canResolve = isAuthority && issue.status === 'Live';
+            const canResolve = isAuthority && (issue.status === 'Live' || issue.status === 'Escalated');
 
             return (
               <div
@@ -315,6 +316,15 @@ export default function MyReports() {
                       <span className={`h-1.5 w-1.5 rounded-full ${cfg.dot}`} />
                       {cfg.label}
                     </span>
+                    {/* Solved Late badge */}
+                    {issue.status === 'Solved' && (
+                      issue.resolvedLate ||
+                      (issue.resolvedAt && issue.slaDeadline && new Date(issue.resolvedAt) > new Date(issue.slaDeadline))
+                    ) && (
+                      <span className="shrink-0 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
+                        ⏱ Solved Late
+                      </span>
+                    )}
                   </div>
 
                   {issue.description && (
@@ -351,10 +361,14 @@ export default function MyReports() {
                           <button
                             type="button"
                             onClick={() => navigate(`/issues/${id}?action=resolve`)}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 active:scale-95"
+                            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition-colors active:scale-95 ${
+                              issue.status === 'Escalated'
+                                ? 'bg-amber-500 hover:bg-amber-600'
+                                : 'bg-emerald-600 hover:bg-emerald-700'
+                            }`}
                           >
                             <CheckCircle className="h-3.5 w-3.5" />
-                            Resolve Issue
+                            {issue.status === 'Escalated' ? '⚠️ Resolve (Late)' : 'Resolve Issue'}
                           </button>
                         )}
                       </div>

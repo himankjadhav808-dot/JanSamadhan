@@ -88,16 +88,24 @@ exports.resolveIssue = asyncHandler(async (req, res) => {
     throw new Error('Issue not found');
   }
 
-  if (issue.status !== 'Live') {
+  // Allow resolution from Live OR Escalated (SLA-breached) status.
+  // Super-admins can resolve any non-Solved issue.
+  const resolvableStatuses = ['Live', 'Escalated'];
+  if (!resolvableStatuses.includes(issue.status)) {
     res.status(400);
-    throw new Error(`Only Live issues can be resolved. Current status: ${issue.status}`);
+    throw new Error(`Issue cannot be resolved. Current status: ${issue.status}`);
   }
 
-  if (req.user.role === 'sub-admin' && req.user.department !== issue.category) {
-    res.status(403);
-    throw new Error(
-      `This issue belongs to ${issue.category}. Your department is ${req.user.department || 'unassigned'}.`
-    );
+  // Case-insensitive department check for sub-admins so 'sanitation' matches 'Sanitation'.
+  if (req.user.role === 'sub-admin') {
+    const userDept  = (req.user.department  || '').toLowerCase();
+    const issueDept = (issue.category || '').toLowerCase();
+    if (!userDept || userDept !== issueDept) {
+      res.status(403);
+      throw new Error(
+        `This issue belongs to ${issue.category}. Your department is ${req.user.department || 'unassigned'}.`
+      );
+    }
   }
 
   const [issueLng, issueLat] = issue.location.coordinates;
@@ -149,6 +157,12 @@ exports.resolveIssue = asyncHandler(async (req, res) => {
   }));
 
   issue.status = 'Pending_Validation';
+  // Mark late if the SLA was already breached or the issue was escalated
+  issue.resolvedLate = Boolean(
+    issue.isEscalated ||
+    issue.status === 'Escalated' ||
+    (issue.slaDeadline && new Date() > new Date(issue.slaDeadline))
+  );
   await issue.save();
 
   // ── Notification: Fix Submitted for Citizen Review ───────────────────────

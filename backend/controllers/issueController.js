@@ -110,8 +110,8 @@ Scoring guidelines:
 // ---------------------------------------------------------------------------
 const SLA_MATRIX = {
   Sanitation: {
-    hours:  24,
-    reason: 'Routine sanitation crew dispatch; no heavy materials or engineering tenders required.',
+    hours:  48,
+    reason: 'Requires sanitation crew scheduling, waste collection vehicles, and route coordination.',
   },
   Traffic: {
     hours:  24,
@@ -369,6 +369,36 @@ exports.createIssue = asyncHandler(async (req, res) => {
   await issue.save();
 
   await issue.populate('reporterId', REPORTER_PRIVATE_FIELDS);
+
+  // ── Notify department sub-admins of the new report ────────────────────────
+  // Case-insensitive match so 'sanitation' finds the Sanitation sub-admin.
+  const issueCategoryLower = (category || '').toLowerCase();
+  const deptSubAdmins = await User.find({ role: 'sub-admin' }).lean();
+  const matchedSubAdmins = deptSubAdmins.filter(
+    (u) => (u.department || '').toLowerCase() === issueCategoryLower
+  );
+
+  const reporterPublicId =
+    issue.reporterId?.publicId ||
+    `JS-${String(issue.reporterId?._id || issue.reporterId).slice(-4).toUpperCase()}`;
+
+  const notifySubAdmin = (userId) =>
+    Notification.create({
+      userId,
+      type: 'new_issue',
+      text: `🆕 New ${category} report submitted by Citizen #${reporterPublicId}: "${issue.title}". Please review and act within the SLA window.`,
+      issueId: issue._id,
+      isRead: false,
+    }).catch((err) =>
+      console.error('[createIssue] Failed to notify sub-admin:', err.message)
+    );
+
+  for (const admin of matchedSubAdmins) {
+    // Don't notify the reporter themselves (edge case: authority filing own report)
+    if (String(admin._id) !== String(req.user._id)) {
+      notifySubAdmin(admin._id);
+    }
+  }
 
   // Anonymize for non-super-admins before responding
   const issueObj = issue.toObject();
