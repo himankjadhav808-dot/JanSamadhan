@@ -36,9 +36,12 @@ function getCurrentPosition() {
 }
 
 // ── Community Stats sidebar card ─────────────────────────────────────────────
-function StatsCard({ issues }) {
+// Counts come from GET /issues/community-stats (DB-level, global — identical
+// for every role). Never derived from the local geo-filtered feed slice.
+function StatsCard() {
   const [timeFilter, setTimeFilter] = useState(TIME_FILTERS[1]); // default: This Month
   const [dropOpen, setDropOpen]     = useState(false);
+  const [dbStats, setDbStats]       = useState(null);
   const dropRef = useRef(null);
 
   useEffect(() => {
@@ -47,22 +50,26 @@ function StatsCard({ issues }) {
     return () => document.removeEventListener('mousedown', close);
   }, []);
 
-  const filtered = useMemo(() => {
-    if (!timeFilter.days) return issues;
-    const cutoff = Date.now() - timeFilter.days * 86400000;
-    return issues.filter((i) => new Date(i.createdAt).getTime() >= cutoff);
-  }, [issues, timeFilter]);
-
-  const total      = filtered.length;
-  const resolved   = filtered.filter((i) => i.status === 'Solved').length;
-  const inProgress = filtered.filter((i) => i.status === 'Pending_Validation').length;
-  const pending    = filtered.filter((i) => i.status === 'Live').length;
+  useEffect(() => {
+    let cancelled = false;
+    const fetch_ = async () => {
+      try {
+        const params = timeFilter.days ? { days: timeFilter.days } : {};
+        const { data } = await api.get('/issues/community-stats', { params });
+        if (!cancelled) setDbStats(data);
+      } catch {
+        if (!cancelled) setDbStats(null);
+      }
+    };
+    fetch_();
+    return () => { cancelled = true; };
+  }, [timeFilter]);
 
   const stats = [
-    { label: 'Total Reports', value: total,      icon: Activity,      bg: 'bg-blue-50',   color: 'text-blue-600'   },
-    { label: 'Resolved',      value: resolved,   icon: CheckCircle2,  bg: 'bg-green-50',  color: 'text-green-600'  },
-    { label: 'In Progress',   value: inProgress, icon: Clock,         bg: 'bg-orange-50', color: 'text-orange-500' },
-    { label: 'Pending',       value: pending,    icon: AlertTriangle, bg: 'bg-red-50',    color: 'text-red-500'    },
+    { label: 'Total Reports', value: dbStats?.total      ?? '—',  icon: Activity,      bg: 'bg-blue-50',   color: 'text-blue-600'   },
+    { label: 'Resolved',      value: dbStats?.resolved   ?? '—',  icon: CheckCircle2,  bg: 'bg-green-50',  color: 'text-green-600'  },
+    { label: 'In Progress',   value: dbStats?.inProgress ?? '—',  icon: Clock,         bg: 'bg-orange-50', color: 'text-orange-500' },
+    { label: 'Pending',       value: dbStats?.pending    ?? '—',  icon: AlertTriangle, bg: 'bg-red-50',    color: 'text-red-500'    },
   ];
 
   return (
@@ -124,7 +131,6 @@ export default function CitizenDashboard() {
   const [issues, setIssues]             = useState([]);
   const [loading, setLoading]           = useState(true);
   const [error, setError]               = useState('');
-  const [locationNote, setLocationNote] = useState('');
 
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching]         = useState(false);
@@ -134,6 +140,7 @@ export default function CitizenDashboard() {
   const [activeCategory, setCategory] = useState('All Issues');
   const [moreOpen, setMoreOpen]       = useState(false);
   const [isLocating, setIsLocating]   = useState(false);
+  const [feedScope, setFeedScope]     = useState('global');   // 'global' | 'nearby'
   const moreRef = useRef(null);
 
   // Close "More" dropdown on outside click
@@ -151,10 +158,21 @@ export default function CitizenDashboard() {
     [coords]
   );
 
-  // ── geo loaders ──────────────────────────────────────────────────────────
-  const loadIssues = useCallback(async (lng, lat) => {
+  // ── feed loaders ─────────────────────────────────────────────────────────
+  // Default: GLOBAL feed — every issue, every status, newest first. No geo,
+  // no role, no department filter. Identical for citizen / sub-admin / super-admin.
+  const loadGlobalFeed = useCallback(async () => {
     const { data } = await api.get('/issues/nearby', {
-      params: { lng, lat, radius: RADIUS_KM, unit: 'km', sort: 'netScore' },
+      params: { sort: 'newest', limit: 100 },
+    });
+    setIssues((data.issues || []).map((i) => withUserVote(i, user?._id)));
+  }, [user?._id]);
+
+  // Opt-in: geo-sliced nearby feed (only used when the user toggles Nearby
+  // AND a GPS fix is available).
+  const loadNearbyFeed = useCallback(async (lng, lat) => {
+    const { data } = await api.get('/issues/nearby', {
+      params: { lng, lat, radius: RADIUS_KM, unit: 'km', nearbyOnly: 'true', sort: 'netScore' },
     });
     setIssues((data.issues || []).map((i) => withUserVote(i, user?._id)));
   }, [user?._id]);
@@ -190,7 +208,6 @@ export default function CitizenDashboard() {
       if (prev) return prev;
       return { lat: newCoords[0], lng: newCoords[1] };
     });
-    setLocationNote(t.showingIssuesNearby);
 
     if (fly) {
       setMapTarget((prev) => ({ coords: newCoords, seq: (prev?.seq ?? 0) + 1 }));
@@ -308,18 +325,35 @@ export default function CitizenDashboard() {
     );
   }, [updateLocation]);
 
+  // ── Feed loading ──────────────────────────────────────────────────────────
+  // Global by default — loads immediately, no coordinates required.
+  // The Nearby toggle switches to the geo-sliced feed once coords exist.
   useEffect(() => {
-    if (isSearchMode || !coords) return;
-    let cancelled = false;
-    const fetch_ = async () => {
-      setLoading(true); setError('');
-      try { await loadIssues(coords.lng, coords.lat); }
-      catch (err) { if (!cancelled) setError(err.response?.data?.message || t.couldNotLoadIssues); }
-      finally { if (!cancelled) setLoading(false); }
-    };
-    fetch_();
-    return () => { cancelled = true; };
-  }, [coords, loadIssues, isSearchMode]);
+    if (isSearchMode) return;
+    if (feedScope === 'global') {
+      let cancelled = false;
+      const fetch_ = async () => {
+        setLoading(true); setError('');
+        try { await loadGlobalFeed(); }
+        catch (err) { if (!cancelled) setError(err.response?.data?.message || t.couldNotLoadIssues); }
+        finally { if (!cancelled) setLoading(false); }
+      };
+      fetch_();
+      return () => { cancelled = true; };
+    }
+    if (feedScope === 'nearby') {
+      if (!coords) return; // wait for a fix before slicing by radius
+      let cancelled = false;
+      const fetch_ = async () => {
+        setLoading(true); setError('');
+        try { await loadNearbyFeed(coords.lng, coords.lat); }
+        catch (err) { if (!cancelled) setError(err.response?.data?.message || t.couldNotLoadIssues); }
+        finally { if (!cancelled) setLoading(false); }
+      };
+      fetch_();
+      return () => { cancelled = true; };
+    }
+  }, [feedScope, coords, loadGlobalFeed, loadNearbyFeed, isSearchMode, t]);
 
   // ── search loader ─────────────────────────────────────────────────────────
   useEffect(() => {
@@ -392,32 +426,61 @@ export default function CitizenDashboard() {
           <p className="mt-0.5 text-sm text-slate-500">
             {isSearchMode
               ? (t.searchResults || 'Results for "{q}"').replace('{q}', activeQuery)
-              : (locationNote || t.requestingLocation || 'Real problems. Real progress. Together for a better community.')}
+              : (feedScope === 'nearby' && coords
+                  ? (t.showingIssuesNearby || `Showing issues within ${RADIUS_KM} km of you`)
+                  : 'All community posts — newest first')}
           </p>
         </div>
 
-        {/* View toggle */}
-        <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-1">
-          <button
-            type="button"
-            onClick={() => setViewMode('list')}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-              viewMode === 'list' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <List className="h-3.5 w-3.5" />
-            List View
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('map')}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-              viewMode === 'map' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <MapIcon className="h-3.5 w-3.5" />
-            Map View
-          </button>
+        {/* View toggle + feed scope */}
+        <div className="flex items-center gap-1.5">
+          {/* Global / Nearby feed scope toggle */}
+          <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1">
+            <button
+              type="button"
+              onClick={() => setFeedScope('global')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                feedScope === 'global' ? 'bg-slate-800 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              All Posts
+            </button>
+            <button
+              type="button"
+              onClick={() => setFeedScope('nearby')}
+              disabled={feedScope === 'nearby' && !coords}
+              title={!coords ? 'Waiting for GPS…' : `Issues within ${RADIUS_KM} km of you`}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                feedScope === 'nearby' ? 'bg-slate-800 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Nearby
+            </button>
+          </div>
+
+          {/* List / Map view toggle */}
+          <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-1">
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                viewMode === 'list' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <List className="h-3.5 w-3.5" />
+              List
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('map')}
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                viewMode === 'map' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <MapIcon className="h-3.5 w-3.5" />
+              Map
+            </button>
+          </div>
         </div>
       </div>
 
@@ -509,17 +572,19 @@ export default function CitizenDashboard() {
           {/* Feed column */}
           <section className="min-w-0 space-y-3">
             {isLoading ? (
-              <Loader text={isSearchMode ? (t.searching || 'Searching…') : (t.loadingIssues || 'Loading nearby issues…')} />
+              <Loader text={isSearchMode ? (t.searching || 'Searching…') : (t.loadingIssues || 'Loading all issues…')} />
             ) : displayIssues.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-4 py-10 text-center">
                 <p className="font-medium text-slate-700">
                   {isSearchMode
                     ? (t.noSearchResults || 'No results for "{q}"').replace('{q}', activeQuery)
-                    : t.noIssuesNearby || 'No issues found nearby'}
+                    : (t.noIssuesNearby || 'No issues yet')}
                 </p>
                 {!isSearchMode && (
                   <p className="mt-1 text-sm text-slate-400">
-                    {(t.noIssuesSubtext || 'Reports within {km} km will appear here.').replace('{km}', RADIUS_KM)}
+                    {feedScope === 'nearby'
+                      ? (t.noIssuesSubtext || 'Reports within {km} km will appear here.').replace('{km}', RADIUS_KM)
+                      : 'No civic reports have been submitted yet. Be the first to report an issue!'}
                   </p>
                 )}
               </div>
@@ -562,8 +627,8 @@ export default function CitizenDashboard() {
               />
             </div>
 
-            {/* Stats card */}
-            <StatsCard issues={baseIssues} />
+            {/* Stats card — global DB-level counts */}
+            <StatsCard />
 
             {/* Sign-in prompt */}
             {!user && (

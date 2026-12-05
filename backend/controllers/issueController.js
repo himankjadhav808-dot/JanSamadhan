@@ -411,9 +411,72 @@ exports.createIssue = asyncHandler(async (req, res) => {
 });
 
 exports.getNearbyIssues = asyncHandler(async (req, res) => {
-  const { lng, lat, radius = DEFAULT_RADIUS_KM, unit = 'km', sort = 'proximity', status, category, search } = req.query;
+  const {
+    lng, lat, radius = DEFAULT_RADIUS_KM, unit = 'km',
+    sort = 'newest', status, category, search, nearbyOnly,
+  } = req.query;
   const limit = Math.min(Math.max(Number(req.query.limit) || DEFAULT_LIMIT, 1), MAX_LIMIT);
+  const viewerRole = req.user?.role;
 
+  const sortByNetScore = String(sort).toLowerCase() === 'netscore';
+
+  // ── GLOBAL FEED (default) ─────────────────────────────────────────────────
+  // Unless the caller explicitly opts in with nearbyOnly=true, return ALL
+  // issues across every category, status, role, and department — newest
+  // first, no geo filter. Every role sees the same global feed.
+  if (String(nearbyOnly) !== 'true') {
+    const globalMatch = {};
+    if (status)   globalMatch.status   = status;
+    if (category) globalMatch.category = category;
+    if (search && search.trim()) {
+      const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const searchRegex = new RegExp(escaped, 'i');
+      globalMatch.$or = [
+        { title: searchRegex },
+        { description: searchRegex },
+        { locationName: searchRegex },
+        { englishSummary: searchRegex },
+      ];
+    }
+
+    const globalIssues = await Issue.find(globalMatch)
+      .populate('reporterId', REPORTER_PRIVATE_FIELDS)
+      .populate({
+        path: 'resolution',
+        populate: { path: 'authorityId', select: 'publicId name department role' },
+      })
+      .sort(sortByNetScore
+        ? { upvotes: -1, createdAt: -1 }
+        : { createdAt: -1 })
+      .limit(limit)
+      .lean();
+
+    const issues = globalIssues.map((issue) => {
+      issue.netScore = (issue.upvotes?.length || 0) - (issue.downvotes?.length || 0);
+      if (issue.reporterId && viewerRole !== 'super-admin') {
+        issue.reporterId = {
+          ...issue.reporterId,
+          name: `Citizen #${issue.reporterId.publicId || 'JS-0000'}`,
+        };
+        delete issue.reporterId.email;
+      }
+      return issue;
+    });
+
+    console.log(`[getNearbyIssues] GLOBAL feed — matched ${issues.length} issues (limit ${limit})`);
+
+    return res.status(200).json({
+      success: true,
+      count: issues.length,
+      scope: 'global',
+      sort: sortByNetScore ? 'netScore' : 'newest',
+      issues,
+    });
+  }
+
+  // ── NEARBY (opt-in geo slice) ────────────────────────────────────────────
+  // Caller explicitly asked for the geo-filtered view — now lat/lng are
+  // mandatory.
   const parsedLng = parseCoordinate(lng, 'lng');
   const parsedLat = parseCoordinate(lat, 'lat');
 
@@ -431,8 +494,6 @@ exports.getNearbyIssues = asyncHandler(async (req, res) => {
   const geoMatch = {};
   if (status) geoMatch.status = status;
   if (category) geoMatch.category = category;
-
-  const sortByNetScore = String(sort).toLowerCase() === 'netscore';
 
   // Build a post-geo search $match when a search term is provided
   const searchStages = [];
@@ -520,6 +581,47 @@ exports.getNearbyIssues = asyncHandler(async (req, res) => {
     sort: sortByNetScore ? 'netScore' : 'proximity',
     issues,
   });
+});
+
+// ---------------------------------------------------------------------------
+// GET /api/issues/community-stats?days=30
+// Public, global DB-level counts for the Community Stats widget.
+// Computed from ALL issues in MongoDB — never sliced by role, department,
+// or browser coordinates. `days` omitted → All Time.
+// ---------------------------------------------------------------------------
+exports.getCommunityStats = asyncHandler(async (req, res) => {
+  const days = req.query.days ? Number(req.query.days) : null;
+
+  const match = {};
+  if (days && Number.isFinite(days) && days > 0) {
+    match.createdAt = { $gte: new Date(Date.now() - days * 86400000) };
+  }
+
+  const [counts] = await Issue.aggregate([
+    { $match: match },
+    {
+      $group: {
+        _id: null,
+        total:      { $sum: 1 },
+        resolved:   { $sum: { $cond: [{ $eq: ['$status', 'Solved'] }, 1, 0] } },
+        inProgress: { $sum: { $cond: [{ $eq: ['$status', 'Pending_Validation'] }, 1, 0] } },
+        pending:    { $sum: { $cond: [{ $eq: ['$status', 'Live'] }, 1, 0] } },
+        escalated:  { $sum: { $cond: [{ $eq: ['$status', 'Escalated'] }, 1, 0] } },
+      },
+    },
+  ]);
+
+  const stats = {
+    total:      counts?.total      ?? 0,
+    resolved:   counts?.resolved   ?? 0,
+    inProgress: counts?.inProgress ?? 0,
+    pending:    counts?.pending    ?? 0,
+    escalated:  counts?.escalated  ?? 0,
+  };
+
+  console.log(`[getCommunityStats] days=${days || 'all'} → ${JSON.stringify(stats)}`);
+
+  res.status(200).json({ success: true, ...stats });
 });
 
 exports.toggleVote = async (req, res) => {

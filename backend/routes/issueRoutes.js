@@ -2,6 +2,7 @@ const express = require('express');
 const {
   createIssue,
   getNearbyIssues,
+  getCommunityStats,
   toggleVote,
   getAssignedQueue,
   getIssueById,
@@ -14,12 +15,13 @@ const {
   getIssueAudit,
 } = require('../controllers/issueController');
 const { resolveIssue } = require('../controllers/resolutionController');
-const { protect, authorizeRoles } = require('../middleware/authMiddleware');
+const { protect, optionalAuth, authorizeRoles } = require('../middleware/authMiddleware');
 
 const router = express.Router();
 
 router.post('/', protect, createIssue);
-router.get('/nearby', getNearbyIssues);
+router.get('/nearby', optionalAuth, getNearbyIssues);      // global by default; geo only with nearbyOnly=true
+router.get('/community-stats', optionalAuth, getCommunityStats); // public DB-level totals — before /:id
 router.get('/search', searchIssues);
 router.get('/my-issues', protect, getMyIssues);       // ← before /:id
 router.get('/queue', protect, authorizeRoles('sub-admin', 'super-admin'), getAssignedQueue);

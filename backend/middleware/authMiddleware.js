@@ -2,6 +2,27 @@ const jwt = require('jsonwebtoken');
 const { User } = require('../models');
 const asyncHandler = require('../utils/asyncHandler');
 
+// Optional auth — populates req.user when a valid Bearer token is present,
+// but never rejects the request when absent/invalid. Use on public routes
+// (feed, stats) so role-aware behavior (reporter anonymization) works for
+// logged-in users while anonymous visitors still get through.
+const optionalAuth = asyncHandler(async (req, _res, next) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return next();
+
+  const token = authHeader.split(' ')[1];
+  if (!token) return next();
+
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const user = await User.findById(decoded._id);
+    if (user) req.user = user;
+  } catch {
+    // Invalid/expired token on a public route — continue anonymously
+  }
+  next();
+});
+
 const protect = asyncHandler(async (req, res, next) => {
   const authHeader = req.headers.authorization;
 
@@ -47,4 +68,4 @@ const authorizeRoles = (...roles) => (req, res, next) => {
   next();
 };
 
-module.exports = { protect, authorizeRoles };
+module.exports = { protect, optionalAuth, authorizeRoles };
