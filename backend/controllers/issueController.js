@@ -560,9 +560,9 @@ exports.getNearbyIssues = asyncHandler(async (req, res) => {
   ];
 
   const rawIssues = await Issue.aggregate(pipeline);
-  const viewerRole = req.user?.role;
 
   // Anonymize reporter: replace name with "Citizen #publicId" for non-super-admins
+  // (viewerRole was declared at the top of this handler)
   const issues = rawIssues.map((issue) => {
     if (issue.reporterId && viewerRole !== 'super-admin') {
       issue.reporterId = {
