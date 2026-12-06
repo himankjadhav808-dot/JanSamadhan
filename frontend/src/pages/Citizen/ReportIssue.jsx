@@ -121,6 +121,7 @@ export default function ReportIssue() {
   const [imagePreview, setImagePreview] = useState(null);
   const [imageSize, setImageSize]       = useState('');   // human-readable size shown below preview
   const [cameraActive, setCameraActive] = useState(false); // live stream showing
+  const [videoReady, setVideoReady]     = useState(false); // video element has playable frames
   const [cameraError, setCameraError]   = useState('');   // permission / no-camera errors
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -193,11 +194,22 @@ export default function ReportIssue() {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     }
+    setVideoReady(false);
     setCameraActive(false);
   }, []);
 
   // Stop the camera when the page unmounts so the light never stays on.
   useEffect(() => () => stopCamera(), [stopCamera]);
+
+  // Attach the stream once the <video> element is mounted. cameraActive flips
+  // false → true before the new <video> is rendered, so the effect below runs
+  // after the element exists in the DOM and reliably connects srcObject.
+  useEffect(() => {
+    if (cameraActive && videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      videoRef.current.play().catch(() => {});
+    }
+  }, [cameraActive]);
 
   // Open a live rear-camera stream. No file picker is ever offered.
   const startCamera = async () => {
@@ -219,10 +231,7 @@ export default function ReportIssue() {
         stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       }
       streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play().catch(() => {});
-      }
+      setVideoReady(false);
       setCameraActive(true);
     } catch (err) {
       const name = err?.name || '';
@@ -244,7 +253,7 @@ export default function ReportIssue() {
   // submission already expects (originalImageUrl as a data URI).
   const capturePhoto = async () => {
     const video = videoRef.current;
-    if (!video || !video.videoWidth) {
+    if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
       setCameraError('Camera is still starting up — please wait a moment and try again.');
       return;
     }
@@ -430,6 +439,12 @@ export default function ReportIssue() {
                 playsInline
                 muted
                 className="h-64 w-full bg-black object-cover"
+                onLoadedMetadata={() => setVideoReady(true)}
+                onCanPlay={() => setVideoReady(true)}
+                onError={() => {
+                  setCameraError('The camera preview could not be displayed. Please retake or close and reopen the camera.');
+                  stopCamera();
+                }}
               />
               <div className="flex flex-wrap items-center justify-between gap-2 bg-black px-3 py-2.5">
                 <span className="text-[11px] font-medium text-slate-300">
@@ -439,7 +454,8 @@ export default function ReportIssue() {
                   <button
                     type="button"
                     onClick={capturePhoto}
-                    className="flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-xs font-bold text-white shadow transition hover:bg-brand-700 active:scale-95"
+                    disabled={!videoReady}
+                    className="flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-xs font-bold text-white shadow transition hover:bg-brand-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Camera className="h-3.5 w-3.5" />
                     Capture Photo
