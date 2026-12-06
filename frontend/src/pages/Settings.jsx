@@ -10,7 +10,6 @@ import {
   Trash2,
   LoaderCircle,
   CheckCircle,
-  Camera,
   LogOut,
   ShieldAlert,
 } from 'lucide-react';
@@ -18,6 +17,7 @@ import { useGoogleLogin } from '@react-oauth/google';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import api from '../lib/api';
+import { AVATAR_PRESETS, findPresetByDataUri } from '../utils/avatars';
 
 // ── Reusable section card ────────────────────────────────────────────────────
 function Card({ children, className = '' }) {
@@ -93,11 +93,15 @@ export default function Settings() {
   const navigate = useNavigate();
 
   // ── Profile state ──────────────────────────────────────────────────────────
-  const [name, setName] = useState(user?.name || '');
-  const [avatarPreview, setAvatarPreview] = useState(user?.avatarUrl || '');
+  // Avatar: one of the DiceBear preset data URIs, a Google profile picture
+  // (https), or '' for the "Reset to Initials" badge.
+  const [name, setName]         = useState(user?.name || '');
+  const [avatar, setAvatar]     = useState(user?.avatarUrl || '');
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState(null); // { type, message }
-  const avatarInputRef = useRef(null);
+
+  const activePreset = findPresetByDataUri(avatar);
+  const userInitial  = (name || user?.name || 'U').trim().charAt(0).toUpperCase();
 
   // ── Password state ─────────────────────────────────────────────────────────
   const [currentPassword, setCurrentPassword] = useState('');
@@ -174,14 +178,6 @@ export default function Settings() {
 
   // ── Handlers ───────────────────────────────────────────────────────────────
 
-  const handleAvatarChange = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => setAvatarPreview(reader.result);
-    reader.readAsDataURL(file);
-  };
-
   const handleProfileSave = async (e) => {
     e.preventDefault();
     setProfileFeedback(null);
@@ -189,7 +185,7 @@ export default function Settings() {
     try {
       const { data } = await api.put('/users/profile', {
         name,
-        avatarUrl: avatarPreview,
+        avatarUrl: avatar,   // preset data URI, or '' for initials badge
       });
       updateUser(data.user);
       setProfileFeedback({ type: 'success', message: 'Profile updated successfully.' });
@@ -261,35 +257,81 @@ export default function Settings() {
         <SectionHeading icon={User} title={t.profile} />
         <form onSubmit={handleProfileSave} className="space-y-5" lang={lang}>
 
-          {/* Avatar */}
-          <div className="flex items-center gap-5">
-            <div className="relative shrink-0">
-              <div className="h-20 w-20 rounded-full bg-brand-100 overflow-hidden flex items-center justify-center text-2xl font-bold text-brand-700">
-                {avatarPreview ? (
-                  <img src={avatarPreview} alt="Avatar" className="h-full w-full object-cover" />
+          {/* ── Choose Your Avatar (Bitmoji-style presets) ───────────────── */}
+          <div>
+            <p className="mb-2 text-xs font-bold uppercase tracking-wider text-gray-700">
+              {t.avatar} — Choose Your Avatar
+            </p>
+
+            {/* Current avatar preview */}
+            <div className="mb-4 flex items-center gap-4">
+              <div className="h-20 w-20 shrink-0 overflow-hidden rounded-full bg-brand-100">
+                {avatar ? (
+                  <img src={avatar} alt="Current avatar" className="h-full w-full object-cover" />
                 ) : (
-                  (user?.name?.[0] || 'U').toUpperCase()
+                  <div className="flex h-full w-full items-center justify-center text-2xl font-bold text-brand-700">
+                    {userInitial}
+                  </div>
                 )}
               </div>
+              <div>
+                <p className="text-sm font-medium text-gray-800">
+                  {activePreset ? activePreset.label
+                    : avatar ? 'Google profile photo'
+                    : 'Initials badge'}
+                </p>
+                <p className="mt-0.5 text-xs text-gray-500">
+                  Pick an illustrated avatar below — no photo uploads.
+                </p>
+              </div>
+            </div>
+
+            {/* Preset grid */}
+            <div className="grid grid-cols-5 gap-2 sm:grid-cols-6 md:grid-cols-8">
+              {AVATAR_PRESETS.map((preset) => {
+                const isActive = activePreset?.id === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setAvatar(preset.dataUri)}
+                    title={preset.label}
+                    aria-label={`Choose avatar: ${preset.label}`}
+                    className={`relative aspect-square overflow-hidden rounded-full border-2 transition ${
+                      isActive
+                        ? 'border-cyan-500 ring-2 ring-cyan-200'
+                        : 'border-gray-200 hover:border-cyan-300'
+                    }`}
+                  >
+                    <img src={preset.dataUri} alt={preset.label} className="h-full w-full object-cover" />
+                    {isActive && (
+                      <span className="absolute bottom-0.5 right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-cyan-600 text-white shadow">
+                        <CheckCircle className="h-3.5 w-3.5" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+
+              {/* Reset to Initials tile */}
               <button
                 type="button"
-                onClick={() => avatarInputRef.current?.click()}
-                className="absolute -bottom-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full bg-cyan-600 text-white shadow hover:bg-cyan-700 transition"
-                aria-label="Change profile picture"
+                onClick={() => setAvatar('')}
+                title="Reset to Initials"
+                aria-label="Reset to initials badge"
+                className={`relative flex aspect-square items-center justify-center overflow-hidden rounded-full border-2 bg-gradient-to-br from-slate-100 to-slate-200 transition ${
+                  avatar === ''
+                    ? 'border-cyan-500 ring-2 ring-cyan-200'
+                    : 'border-gray-200 hover:border-cyan-300'
+                }`}
               >
-                <Camera className="h-3.5 w-3.5" />
+                <span className="text-xl font-bold text-brand-700">{userInitial}</span>
+                {avatar === '' && (
+                  <span className="absolute bottom-0.5 right-0.5 flex items-center justify-center rounded-full bg-cyan-600 text-white shadow">
+                    <CheckCircle className="h-3.5 w-3.5" />
+                  </span>
+                )}
               </button>
-              <input
-                ref={avatarInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={handleAvatarChange}
-              />
-            </div>
-            <div>
-              <p className="text-sm font-medium text-gray-800">{t.avatar}</p>
-              <p className="text-xs text-gray-500 mt-0.5">JPG, PNG or GIF · max 2 MB</p>
             </div>
           </div>
 

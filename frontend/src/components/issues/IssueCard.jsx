@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import {
-  User, FileText, Copy, Check,
+  FileText, Copy, Check,
   ArrowUp, ArrowDown, CheckCircle, CheckCircle2, XCircle,
   MapPin, MessageSquare, Share2, ChevronRight,
   Zap, Clock, AlertTriangle, LoaderCircle,
@@ -356,7 +356,11 @@ export default function IssueCard({ issue, onVote, currentUserId, userRole, onVa
             {issue.reporterId?.avatarUrl ? (
               <img src={issue.reporterId.avatarUrl} alt="avatar" className="h-full w-full object-cover" />
             ) : (
-              <User className="h-4 w-4 text-blue-600" />
+              (issue.reporterId?.name || getReporterName(issue) || 'C')
+                .replace(/^Citizen\s*#?/i, '')
+                .trim()
+                .charAt(0)
+                .toUpperCase() || 'C'
             )}
           </div>
           <div className="min-w-0">

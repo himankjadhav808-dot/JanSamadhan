@@ -88,13 +88,34 @@ exports.getUserProfile = asyncHandler(async (req, res) => {
 
 // ---------------------------------------------------------------------------
 // PUT /api/user/profile  — update name and/or avatarUrl
+// Avatar policy (no custom photo uploads):
+//   • '' / null  → reset to the initials badge
+//   • data:image/svg+xml → DiceBear Bitmoji-style preset (≤ 20 KB)
+//   • https://… → Google profile picture only (≤ 2 KB)
+// Anything else (data:image/png, jpeg, gif, http, arbitrary strings) is
+// rejected with a 400.
 // ---------------------------------------------------------------------------
+const isValidAvatarUrl = (value) => {
+  if (value === '' || value === null || value === undefined) return true; // reset
+  if (typeof value !== 'string') return false;
+  if (value.startsWith('data:image/svg+xml')) return value.length <= 20000;
+  if (/^https:\/\//i.test(value)) return value.length <= 2048;
+  return false;
+};
+
 exports.updateProfile = asyncHandler(async (req, res) => {
   const { name, avatarUrl } = req.body;
 
   if (!name || name.trim().length < 2) {
     res.status(400);
     throw new Error('Name must be at least 2 characters');
+  }
+
+  if (!isValidAvatarUrl(avatarUrl)) {
+    res.status(400);
+    throw new Error(
+      'Invalid avatar. Choose one of the built-in illustrated avatars or reset to initials.'
+    );
   }
 
   const user = await User.findById(req.user._id);
@@ -104,11 +125,13 @@ exports.updateProfile = asyncHandler(async (req, res) => {
   }
 
   user.name = name.trim();
+  // Coerce undefined → '' (reset) so the initials badge shows
   if (avatarUrl !== undefined) user.avatarUrl = avatarUrl;
 
   await user.save();
 
   const doc = user.toObject();
+  doc.hasLocalPassword = Boolean(user.password);
   delete doc.password;
   delete doc.resetPasswordToken;
   delete doc.resetPasswordExpires;

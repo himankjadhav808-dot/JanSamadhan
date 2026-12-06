@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft, MapPin, Clock, AlertTriangle,
   CheckCircle, XCircle, LoaderCircle, Zap,
-  ArrowUp, ArrowDown, User, Upload, X,
+  ArrowUp, ArrowDown, Upload, X,
   ShieldCheck, ShieldAlert, ChevronDown, ChevronUp, Share2,
 } from 'lucide-react';
 import api from '../lib/api';
@@ -318,11 +318,15 @@ export default function IssueDetail() {
         {/* Header */}
         <div className="flex flex-wrap items-start justify-between gap-2 px-5 pt-5">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-blue-100">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-blue-100 text-sm font-bold text-blue-700">
               {issue.reporterId?.avatarUrl ? (
                 <img src={issue.reporterId.avatarUrl} alt="avatar" className="h-full w-full object-cover" />
               ) : (
-                <User className="h-4 w-4 text-blue-600" />
+                (issue.reporterId?.name || 'Citizen')
+                  .replace(/^Citizen\s*#?/i, '')
+                  .trim()
+                  .charAt(0)
+                  .toUpperCase() || 'C'
               )}
             </div>
             <div>
