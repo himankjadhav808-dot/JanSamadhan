@@ -554,7 +554,6 @@ export default function ReportIssue() {
                 className="rounded-lg border border-slate-300 px-2 py-1 text-xs text-slate-700 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
               >
                 <option value="hi-IN">हिन्दी (hi-IN)</option>
-                <option value="mr-IN">मराठी (mr-IN)</option>
                 <option value="en-US">English (en-US)</option>
               </select>
               <button

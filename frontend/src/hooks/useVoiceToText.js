@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 /**
  * useVoiceToText — Browser-native SpeechRecognition hook.
- * @param {string} lang - BCP-47 language tag, e.g. 'hi-IN', 'mr-IN', 'en-US'. Defaults to 'hi-IN'.
+ * @param {string} lang - BCP-47 language tag, e.g. 'hi-IN', 'en-US'. Defaults to 'hi-IN'.
  * @returns {{ isListening: boolean, transcript: string, start: Function, stop: Function, supported: boolean }}
  */
 export default function useVoiceToText(lang = 'hi-IN') {

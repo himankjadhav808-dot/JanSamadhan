@@ -4,7 +4,7 @@
  * A Web Speech API microphone button that transcribes speech in real time
  * and appends the result to a text field via the `onTranscript` callback.
  *
- * Supported language codes: hi-IN (Hindi), mr-IN (Marathi), en-IN (English)
+ * Supported language codes: hi-IN (Hindi), en-US (English)
  *
  * Usage:
  *   <VoiceInput onTranscript={(text) => setDescription(prev => prev + text)} />
@@ -14,8 +14,7 @@ import { Mic, MicOff, Loader } from 'lucide-react';
 
 const LANGUAGES = [
   { code: 'hi-IN', label: 'हिंदी' },
-  { code: 'mr-IN', label: 'मराठी' },
-  { code: 'en-IN', label: 'English' },
+  { code: 'en-US', label: 'English' },
 ];
 
 // Detect browser support
