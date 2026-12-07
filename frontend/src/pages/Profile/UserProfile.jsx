@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Award, FileText, MapPin, X } from 'lucide-react';
+import { Award, FileText, MapPin, X, Trash2, LoaderCircle } from 'lucide-react';
 import IssueCard from '../../components/issues/IssueCard';
 import api from '../../lib/api';
 import Loader from '../../components/Loader';
@@ -33,6 +33,10 @@ export default function UserProfile() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedIssue, setSelectedIssue] = useState(null);
+  // Delete confirmation
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting]         = useState(false);
+  const [deleteError, setDeleteError]   = useState('');
 
   const isOwnProfile = currentUser?._id === id;
 
@@ -115,6 +119,24 @@ export default function UserProfile() {
     );
     if (selectedIssue && issueId(selectedIssue) === String(id)) {
       setSelectedIssue(updatedIssue);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError('');
+    const iid = issueId(deleteTarget);
+    try {
+      await api.delete(`/issues/${iid}`);
+      setIssues((prev) => prev.filter((i) => issueId(i) !== iid));
+      // Close the issue detail panel if it was open for the deleted issue
+      if (selectedIssue && issueId(selectedIssue) === iid) setSelectedIssue(null);
+      setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(err.response?.data?.message || 'Failed to delete. Please try again.');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -254,8 +276,82 @@ export default function UserProfile() {
                   </div>
                 </div>
               </div>
+
+              {/* Delete button — own profile only, visible on hover */}
+              {isOwnProfile && (
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); setDeleteTarget(issue); setDeleteError(''); }}
+                  aria-label="Delete issue"
+                  className="absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-red-600"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
             </button>
           ))}
+        </div>
+      )}
+
+      {/* ── DELETE CONFIRMATION MODAL ───────────────────────────────────── */}
+      {deleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+          onClick={() => { if (!deleting) { setDeleteTarget(null); setDeleteError(''); } }}
+          onKeyDown={(e) => e.key === 'Escape' && !deleting && setDeleteTarget(null)}
+        >
+          <div
+            className="w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 border-b border-slate-100 px-5 py-4">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-100">
+                <Trash2 className="h-4 w-4 text-red-600" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Delete Issue</h3>
+                <p className="text-xs text-slate-500">This cannot be undone</p>
+              </div>
+            </div>
+
+            <div className="px-5 py-4">
+              <p className="text-sm text-slate-600">
+                Are you sure you want to permanently delete{' '}
+                <span className="font-semibold text-slate-800">
+                  "{deleteTarget.title || deleteTarget.category || 'this issue'}"
+                </span>?
+                All votes, comments, and resolution data will be removed.
+              </p>
+              {deleteError && (
+                <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                  {deleteError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex gap-2 border-t border-slate-100 px-5 py-3">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => { setDeleteTarget(null); setDeleteError(''); }}
+                className="flex-1 rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleDelete}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-red-600 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-red-700 disabled:opacity-60"
+              >
+                {deleting
+                  ? <><LoaderCircle className="h-3.5 w-3.5 animate-spin" /> Deleting…</>
+                  : <><Trash2 className="h-3.5 w-3.5" /> Delete Issue</>}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

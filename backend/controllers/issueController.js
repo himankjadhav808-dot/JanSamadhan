@@ -1253,6 +1253,48 @@ exports.getIssueAudit = asyncHandler(async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
+// DELETE /api/issues/:id  — delete a single issue
+// Only the original reporter or a super-admin may delete.
+// ---------------------------------------------------------------------------
+exports.deleteIssue = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    res.status(400);
+    throw new Error('Invalid issue id');
+  }
+
+  const issue = await Issue.findById(id);
+
+  if (!issue) {
+    res.status(404);
+    throw new Error('Issue not found');
+  }
+
+  // Authorization: reporter owns the issue, or super-admin can override
+  const isSuperAdmin = req.user.role === 'super-admin';
+  const isOwner      = String(issue.reporterId) === String(req.user._id);
+
+  if (!isSuperAdmin && !isOwner) {
+    res.status(403);
+    throw new Error('You are not authorized to delete this issue');
+  }
+
+  await Issue.findByIdAndDelete(id);
+
+  // Also clean up orphaned Resolution document if one exists
+  await Resolution.findOneAndDelete({ issueId: id }).catch(() => {});
+
+  console.log(`[deleteIssue] issue ${id} deleted by ${req.user._id} (${req.user.role})`);
+
+  res.status(200).json({
+    success: true,
+    message: 'Issue deleted successfully.',
+    deletedId: id,
+  });
+});
+
+// ---------------------------------------------------------------------------
 // DELETE /api/issues/wipe  — super-admin only
 // Wipes all Issue documents from MongoDB and deletes all uploaded media files.
 // ---------------------------------------------------------------------------

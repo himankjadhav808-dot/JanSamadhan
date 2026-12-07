@@ -11,6 +11,7 @@ const {
   getMyIssues,
   addComment,
   deleteComment,
+  deleteIssue,
   toggleCommentLike,
   getIssueAudit,
 } = require('../controllers/issueController');
@@ -33,5 +34,6 @@ router.put('/:id/validate', protect, authorizeRoles('citizen'), validateResoluti
 router.post('/:id/comments', protect, addComment);
 router.delete('/:issueId/comments/:commentId', protect, deleteComment);
 router.post('/:issueId/comments/:commentId/like', protect, toggleCommentLike);
+router.delete('/:id', protect, deleteIssue);
 
 module.exports = router;
