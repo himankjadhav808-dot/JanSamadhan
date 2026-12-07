@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft, MapPin, Clock, AlertTriangle,
   CheckCircle, XCircle, LoaderCircle, Zap,
-  ArrowUp, ArrowDown, Upload, X,
+  ArrowUp, ArrowDown, Camera, RotateCcw, X,
   ShieldCheck, ShieldAlert, ChevronDown, ChevronUp, Share2,
 } from 'lucide-react';
 import api from '../lib/api';
@@ -26,15 +26,6 @@ function normalizeRole(role) {
   if (compact === 'subadmin') return 'sub-admin';
   if (compact === 'superadmin' || compact === 'admin') return 'super-admin';
   return 'citizen';
-}
-
-function readFileAsDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(new Error('Could not read the selected image'));
-    reader.readAsDataURL(file);
-  });
 }
 
 function getCurrentPosition() {
@@ -69,9 +60,16 @@ export default function IssueDetail() {
   const [previewUrl, setPreviewUrl]         = useState('');
   const [imageSize, setImageSize]           = useState('');   // compressed-size hint
   const [remarks, setRemarks]               = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [resolveError, setResolveError] = useState('');
-  const [copiedShare, setCopiedShare]   = useState(false);
+  const [isSubmitting, setIsSubmitting]     = useState(false);
+  const [resolveError, setResolveError]     = useState('');
+  const [copiedShare, setCopiedShare]       = useState(false);
+
+  // ── Camera refs (resolve modal) ────────────────────────────────────────────
+  const videoRef    = useRef(null);
+  const streamRef   = useRef(null);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [videoReady, setVideoReady]     = useState(false);
+  const [cameraError, setCameraError]   = useState('');
 
   // ── Audit trail state ──────────────────────────────────────────────────────
   const [auditOpen, setAuditOpen]     = useState(false);
@@ -118,59 +116,106 @@ export default function IssueDetail() {
     }
   };
 
-  const handleImageChange = async (event) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setResolveError('Please choose an image file');
+  // ── Camera capture (resolve modal — no file uploads) ─────────────────────
+  const stopCamera = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setVideoReady(false);
+    setCameraActive(false);
+  }, []);
+
+  // Stop camera if the modal closes or component unmounts
+  useEffect(() => () => stopCamera(), [stopCamera]);
+
+  // Attach stream once <video> mounts inside the modal
+  useEffect(() => {
+    if (cameraActive && videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      videoRef.current.play().catch(() => {});
+    }
+  }, [cameraActive]);
+
+  const startResolveCamera = async () => {
+    setCameraError('');
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError('Camera is not supported on this device or browser.');
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      setResolveError('Please choose an image under 10MB');
-      return;
-    }
-    setResolveError('');
-
-    // Auto-compress files larger than 1.5 MB using canvas
-    const COMPRESS_THRESHOLD = 1.5 * 1024 * 1024;
-    const MAX_SIDE = 1600;
-
-    let finalFile = file;
-    if (file.size > COMPRESS_THRESHOLD) {
+    try {
+      let stream;
       try {
-        const bitmap = await createImageBitmap(file);
-        let { width, height } = bitmap;
-        if (width > MAX_SIDE || height > MAX_SIDE) {
-          const ratio = Math.min(MAX_SIDE / width, MAX_SIDE / height);
-          width  = Math.round(width  * ratio);
-          height = Math.round(height * ratio);
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width  = width;
-        canvas.height = height;
-        canvas.getContext('2d').drawImage(bitmap, 0, 0, width, height);
-        bitmap.close();
-        const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.8));
-        if (blob && blob.size < file.size) {
-          const baseName = file.name.replace(/\.[^.]+$/, '') || 'repair';
-          finalFile = new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
-        }
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false,
+        });
       } catch {
-        // Compression failed — fall back to original file silently
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       }
+      streamRef.current = stream;
+      setVideoReady(false);
+      setCameraActive(true);
+    } catch (err) {
+      const name = err?.name || '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        setCameraError('Camera permission was blocked. Enable it in browser settings and try again.');
+      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        setCameraError('No camera detected. A live photo is required to submit verification.');
+      } else if (name === 'NotReadableError' || name === 'TrackStartError') {
+        setCameraError('Camera is in use by another app. Close it and try again.');
+      } else {
+        setCameraError(`Could not start the camera: ${err?.message || 'unknown error'}.`);
+      }
+      setCameraActive(false);
+    }
+  };
+
+  const captureRepairPhoto = async () => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+      setCameraError('Camera is still starting up — wait a moment and try again.');
+      return;
     }
 
-    const fmt = (n) => n < 1024 * 1024
-      ? `${(n / 1024).toFixed(0)} KB`
-      : `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    const MAX_SIDE = 1600;
+    let { videoWidth: width, videoHeight: height } = video;
+    if (width > MAX_SIDE || height > MAX_SIDE) {
+      const ratio = Math.min(MAX_SIDE / width, MAX_SIDE / height);
+      width  = Math.round(width  * ratio);
+      height = Math.round(height * ratio);
+    }
 
-    setImageSize(finalFile !== file
-      ? `Compressed: ${fmt(finalFile.size)} (original ${fmt(file.size)})`
-      : fmt(file.size));
+    const canvas = document.createElement('canvas');
+    canvas.width  = width;
+    canvas.height = height;
+    canvas.getContext('2d').drawImage(video, 0, 0, width, height);
 
-    const dataUrl = await readFileAsDataUrl(finalFile);
-    setRepairImageUrl(dataUrl);
+    const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.8));
+    if (!blob) { setCameraError('Could not capture the photo. Please try again.'); return; }
+
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload  = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('read failed'));
+      reader.readAsDataURL(blob);
+    }).catch(() => null);
+
+    stopCamera();
+
+    if (!dataUrl) { setCameraError('Could not process the photo. Please retake.'); return; }
+
+    const fmt = (n) => n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    setImageSize(fmt(blob.size));
     setPreviewUrl(dataUrl);
+    setRepairImageUrl(dataUrl);
+  };
+
+  const handleRetakeRepair = async () => {
+    setPreviewUrl('');
+    setRepairImageUrl('');
+    setImageSize('');
+    await startResolveCamera();
   };
 
   const handleShare = async () => {
@@ -192,8 +237,10 @@ export default function IssueDetail() {
   };
 
   const closeResolveModal = () => {
+    stopCamera();
     setShowResolveModal(false);
     setResolveError('');
+    setCameraError('');
     setRepairImageUrl('');
     setPreviewUrl('');
     setImageSize('');
@@ -203,7 +250,7 @@ export default function IssueDetail() {
   const handleResolveSubmit = async (event) => {
     event.preventDefault();
     if (!repairImageUrl) {
-      setResolveError('Please upload a repair verification photo');
+      setResolveError('A live camera photo is required. Tap "Open Camera" and capture the site on-site.');
       return;
     }
 
@@ -667,24 +714,89 @@ export default function IssueDetail() {
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Upload Repair Photo (Required)
+                  Repair Verification Photo{' '}
+                  <span className="text-[10px] font-normal text-slate-400">— live camera only</span>
                 </label>
-                <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-4 text-xs text-slate-500 hover:bg-slate-100">
-                  <Upload className="mb-1 h-5 w-5 text-emerald-600" />
-                  Click to upload a verification photo
-                  <input type="file" accept="image/*" capture="environment" className="hidden" onChange={handleImageChange} />
-                </label>
-                {previewUrl && (
-                  <>
+
+                {/* Camera error */}
+                {cameraError && (
+                  <p className="mb-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                    {cameraError}
+                  </p>
+                )}
+
+                {previewUrl ? (
+                  /* ── Captured preview ──────────────────────────────────── */
+                  <div className="relative overflow-hidden rounded-xl border border-slate-200">
                     <img
                       src={previewUrl}
                       alt="Repair preview"
-                      className="mt-3 h-36 w-full rounded-xl border border-slate-200 object-cover"
+                      className="h-36 w-full object-cover"
                     />
+                    <div className="absolute bottom-1.5 right-1.5 flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleRetakeRepair}
+                        className="flex items-center gap-1 rounded-lg bg-white/95 px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-md transition hover:bg-white active:scale-95"
+                      >
+                        <RotateCcw className="h-3 w-3 text-emerald-600" />
+                        Retake
+                      </button>
+                    </div>
                     {imageSize && (
                       <p className="mt-1 text-[11px] font-medium text-slate-500">{imageSize}</p>
                     )}
-                  </>
+                  </div>
+                ) : cameraActive ? (
+                  /* ── Live stream ───────────────────────────────────────── */
+                  <div className="overflow-hidden rounded-xl border border-slate-300 bg-black">
+                    <video
+                      ref={videoRef}
+                      autoPlay
+                      playsInline
+                      muted
+                      className="h-36 w-full object-cover"
+                      onLoadedMetadata={() => setVideoReady(true)}
+                      onCanPlay={() => setVideoReady(true)}
+                      onError={() => { setCameraError('Preview failed — close and reopen camera.'); stopCamera(); }}
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 bg-black px-2.5 py-2">
+                      <span className="text-[10px] font-medium text-slate-300">● Live — frame the repaired area</span>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={captureRepairPhoto}
+                          disabled={!videoReady}
+                          className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <Camera className="h-3 w-3" />
+                          Capture
+                        </button>
+                        <button
+                          type="button"
+                          onClick={stopCamera}
+                          className="rounded-lg border border-slate-600 px-2 py-1 text-[11px] font-bold text-slate-300 transition hover:bg-slate-800"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  /* ── Idle: open camera ─────────────────────────────────── */
+                  <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-5 text-center">
+                    <Camera className="mb-1 h-6 w-6 text-slate-300" />
+                    <p className="text-xs font-medium text-slate-600">Live on-site photo required</p>
+                    <p className="mt-0.5 text-[11px] text-slate-400">File uploads are not accepted.</p>
+                    <button
+                      type="button"
+                      onClick={startResolveCamera}
+                      className="mt-2.5 flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-emerald-700 active:scale-95"
+                    >
+                      <Camera className="h-3.5 w-3.5" />
+                      Open Camera
+                    </button>
+                  </div>
                 )}
               </div>
 
