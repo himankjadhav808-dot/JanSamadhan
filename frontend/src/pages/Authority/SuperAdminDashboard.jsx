@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { MapContainer, TileLayer, CircleMarker, Popup } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import Loader from '../../components/Loader';
-import { Activity, AlertTriangle, CheckCircle, TrendingUp, Plus, User, FileText, MapPin, Edit, X, LoaderCircle } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle, TrendingUp, Plus, User, FileText, MapPin, Edit, X, LoaderCircle, Layers, ExternalLink } from 'lucide-react';
 import api from '../../lib/api';
 import { DEPARTMENTS } from '../../constants';
+import { useNavigate } from 'react-router-dom';
 
 const STATUS_COLORS = {
   Live: '#ef4444',
@@ -42,6 +43,7 @@ const KPICard = ({ title, value, icon: Icon, color, subtitle }) => (
 );
 
 export default function SuperAdminDashboard() {
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('analytics');
   const [stats, setStats] = useState(null);
   const [subAdmins, setSubAdmins] = useState([]);
@@ -66,10 +68,15 @@ export default function SuperAdminDashboard() {
   const [editSuccess, setEditSuccess] = useState('');
   const [updating, setUpdating] = useState(false);
 
+  // Workload inspector state
+  const [selectedSubAdmin, setSelectedSubAdmin] = useState(null);  // sub-admin object or null = all
+  const [workloadStatus, setWorkloadStatus]     = useState('All');  // 'All' | 'Live' | 'Pending_Validation' | 'Solved' | 'Escalated'
+
   const tabs = [
-    { id: 'analytics', label: 'Global Analytics', icon: TrendingUp },
-    { id: 'subadmins', label: 'Sub-Admin Management', icon: User },
-    { id: 'issues', label: 'Global Issue Feed', icon: FileText },
+    { id: 'analytics', label: 'Global Analytics',    icon: TrendingUp },
+    { id: 'subadmins', label: 'Sub-Admin Management', icon: User       },
+    { id: 'issues',    label: 'Global Issue Feed',    icon: FileText   },
+    { id: 'workload',  label: 'Workload Inspector',   icon: Layers     },
   ];
 
   useEffect(() => {
@@ -77,13 +84,13 @@ export default function SuperAdminDashboard() {
   }, []);
 
   useEffect(() => {
-    if (activeTab === 'subadmins') {
+    if (activeTab === 'subadmins' || activeTab === 'workload') {
       fetchSubAdmins();
     }
   }, [activeTab]);
 
   useEffect(() => {
-    if (activeTab === 'issues') {
+    if (activeTab === 'issues' || activeTab === 'workload') {
       fetchAllIssues();
     }
   }, [activeTab]);
@@ -197,6 +204,31 @@ export default function SuperAdminDashboard() {
       day: 'numeric',
     });
   };
+
+  // ── Workload inspector derived state ────────────────────────────────────
+  // Issues scoped to the selected sub-admin's department (or all if none selected)
+  const workloadIssues = useMemo(() => {
+    const dept = selectedSubAdmin?.department;
+    const base = dept
+      ? allIssues.filter((i) => (i.category || '').toLowerCase() === dept.toLowerCase())
+      : allIssues;
+    if (workloadStatus === 'All') return base;
+    return base.filter((i) => i.status === workloadStatus);
+  }, [allIssues, selectedSubAdmin, workloadStatus]);
+
+  const workloadMetrics = useMemo(() => {
+    const dept = selectedSubAdmin?.department;
+    const base = dept
+      ? allIssues.filter((i) => (i.category || '').toLowerCase() === dept.toLowerCase())
+      : allIssues;
+    return {
+      total:      base.length,
+      live:       base.filter((i) => i.status === 'Live').length,
+      pending:    base.filter((i) => i.status === 'Pending_Validation').length,
+      solved:     base.filter((i) => i.status === 'Solved').length,
+      escalated:  base.filter((i) => i.status === 'Escalated').length,
+    };
+  }, [allIssues, selectedSubAdmin]);
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
@@ -537,6 +569,210 @@ export default function SuperAdminDashboard() {
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {activeTab === 'workload' && (
+        <div className="space-y-5">
+          <div className="grid gap-5 lg:grid-cols-[260px_1fr]">
+
+            {/* ── Sub-admin selector sidebar ───────────────────────────────── */}
+            <div className="rounded-2xl border border-slate-200 bg-white shadow-card">
+              <div className="border-b border-slate-100 px-4 py-3">
+                <h3 className="text-sm font-bold text-slate-900">Officers / Departments</h3>
+                <p className="mt-0.5 text-[11px] text-slate-500">Select to filter workload</p>
+              </div>
+              <ul className="divide-y divide-slate-100">
+                {/* All-departments option */}
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => { setSelectedSubAdmin(null); setWorkloadStatus('All'); }}
+                    className={`flex w-full items-center gap-2.5 px-4 py-3 text-left text-sm transition hover:bg-slate-50 ${
+                      !selectedSubAdmin ? 'bg-brand-50 font-semibold text-brand-700' : 'text-slate-700'
+                    }`}
+                  >
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[10px] font-bold text-slate-500">
+                      ALL
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">All Departments</p>
+                      <p className="text-[11px] text-slate-400">{allIssues.length} total issues</p>
+                    </div>
+                  </button>
+                </li>
+
+                {/* Per sub-admin rows */}
+                {subAdmins.map((sa) => {
+                  const deptCount = allIssues.filter(
+                    (i) => (i.category || '').toLowerCase() === (sa.department || '').toLowerCase()
+                  ).length;
+                  const isActive = selectedSubAdmin?._id === sa._id;
+                  return (
+                    <li key={sa._id}>
+                      <button
+                        type="button"
+                        onClick={() => { setSelectedSubAdmin(sa); setWorkloadStatus('All'); }}
+                        className={`flex w-full items-center gap-2.5 px-4 py-3 text-left text-sm transition hover:bg-slate-50 ${
+                          isActive ? 'bg-brand-50 font-semibold text-brand-700' : 'text-slate-700'
+                        }`}
+                      >
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-100 text-[11px] font-bold text-brand-700">
+                          {sa.name?.charAt(0).toUpperCase() || '?'}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate font-medium">{sa.name}</p>
+                          <p className="text-[11px] text-slate-400">
+                            {sa.department} · {deptCount} issue{deptCount !== 1 ? 's' : ''}
+                          </p>
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+
+                {subAdmins.length === 0 && (
+                  <li className="px-4 py-6 text-center text-xs text-slate-400">
+                    No sub-admins created yet.
+                  </li>
+                )}
+              </ul>
+            </div>
+
+            {/* ── Workload detail pane ─────────────────────────────────────── */}
+            <div className="space-y-4">
+
+              {/* Header */}
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    {selectedSubAdmin
+                      ? `${selectedSubAdmin.name} — ${selectedSubAdmin.department} Dept.`
+                      : 'All Departments'}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {selectedSubAdmin
+                      ? `Showing all issues in ${selectedSubAdmin.department} category`
+                      : 'Showing every issue across all departments'}
+                  </p>
+                </div>
+                {selectedSubAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => { setSelectedSubAdmin(null); setWorkloadStatus('All'); }}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 transition"
+                  >
+                    ✕ Clear selection
+                  </button>
+                )}
+              </div>
+
+              {/* KPI metrics row */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                {[
+                  { label: 'Total',      value: workloadMetrics.total,     color: 'text-slate-800',  bg: 'bg-slate-50',  border: 'border-slate-200' },
+                  { label: 'Live',       value: workloadMetrics.live,      color: 'text-blue-700',   bg: 'bg-blue-50',   border: 'border-blue-200'  },
+                  { label: 'Pending',    value: workloadMetrics.pending,   color: 'text-amber-700',  bg: 'bg-amber-50',  border: 'border-amber-200' },
+                  { label: 'Solved',     value: workloadMetrics.solved,    color: 'text-green-700',  bg: 'bg-green-50',  border: 'border-green-200' },
+                  { label: 'Escalated',  value: workloadMetrics.escalated, color: 'text-red-700',    bg: 'bg-red-50',    border: 'border-red-200'   },
+                ].map(({ label, value, color, bg, border }) => (
+                  <div key={label} className={`rounded-xl border p-3 text-center ${bg} ${border}`}>
+                    <p className={`text-xl font-bold ${color}`}>{value}</p>
+                    <p className="mt-0.5 text-[10px] font-medium text-slate-500">{label}</p>
+                  </div>
+                ))}
+              </div>
+
+              {/* Status filter pills */}
+              <div className="flex flex-wrap gap-1.5">
+                {['All', 'Live', 'Pending_Validation', 'Solved', 'Escalated'].map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setWorkloadStatus(s)}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                      workloadStatus === s
+                        ? 'bg-brand-600 text-white shadow-sm'
+                        : 'border border-slate-200 bg-white text-slate-600 hover:border-brand-300 hover:text-brand-700'
+                    }`}
+                  >
+                    {s === 'Pending_Validation' ? 'Pending' : s}
+                  </button>
+                ))}
+                <span className="ml-auto text-[11px] text-slate-400 self-center">
+                  {workloadIssues.length} issue{workloadIssues.length !== 1 ? 's' : ''}
+                </span>
+              </div>
+
+              {/* Issue table */}
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                {workloadIssues.length === 0 ? (
+                  <div className="px-4 py-10 text-center text-sm text-slate-400">
+                    No issues match the selected filter.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50">
+                          <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600">Issue</th>
+                          <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600">Reporter</th>
+                          <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600">Dept</th>
+                          <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600">Status</th>
+                          <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600">Resolved At</th>
+                          <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {workloadIssues.map((issue) => (
+                          <tr key={issue._id} className="border-b border-slate-100 hover:bg-slate-50 transition">
+                            <td className="px-4 py-3">
+                              <p className="font-medium text-slate-900 leading-snug line-clamp-1">
+                                {issue.title || 'Untitled'}
+                              </p>
+                              <p className="text-[11px] text-slate-400">#{String(issue._id).slice(-8).toUpperCase()}</p>
+                            </td>
+                            <td className="px-4 py-3 text-xs text-slate-600">
+                              {issue.reporterId?.name || 'Citizen'}
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                                {issue.category}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                issue.status === 'Solved'             ? 'bg-green-50 text-green-700'  :
+                                issue.status === 'Pending_Validation' ? 'bg-amber-50 text-amber-700'  :
+                                issue.status === 'Escalated'          ? 'bg-red-50 text-red-700'      :
+                                'bg-blue-50 text-blue-700'
+                              }`}>
+                                {issue.status === 'Pending_Validation' ? 'Pending' : issue.status}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-[11px] text-slate-500">
+                              {issue.resolution?.createdAt ? formatDate(issue.resolution.createdAt) : '—'}
+                            </td>
+                            <td className="px-4 py-3">
+                              <button
+                                type="button"
+                                onClick={() => navigate(`/issues/${issue._id}`)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50 transition"
+                              >
+                                <ExternalLink className="h-3 w-3" />
+                                View
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+            </div>
+          </div>
         </div>
       )}
 
