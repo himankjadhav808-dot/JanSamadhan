@@ -670,13 +670,13 @@ export default function SuperAdminDashboard() {
               {/* KPI metrics row */}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                 {[
-                  { label: 'Total',      value: workloadMetrics.total,     color: 'text-slate-800',  bg: 'bg-slate-50',  border: 'border-slate-200' },
-                  { label: 'Live',       value: workloadMetrics.live,      color: 'text-blue-700',   bg: 'bg-blue-50',   border: 'border-blue-200'  },
-                  { label: 'Pending',    value: workloadMetrics.pending,   color: 'text-amber-700',  bg: 'bg-amber-50',  border: 'border-amber-200' },
-                  { label: 'Solved',     value: workloadMetrics.solved,    color: 'text-green-700',  bg: 'bg-green-50',  border: 'border-green-200' },
-                  { label: 'Escalated',  value: workloadMetrics.escalated, color: 'text-red-700',    bg: 'bg-red-50',    border: 'border-red-200'   },
-                ].map(({ label, value, color, bg, border }) => (
-                  <div key={label} className={`rounded-xl border p-3 text-center ${bg} ${border}`}>
+                  { label: 'Total',            value: workloadMetrics.total,     color: 'text-slate-800',  bg: 'bg-slate-50',  border: 'border-slate-200' },
+                  { label: 'Live',             value: workloadMetrics.live,      color: 'text-blue-700',   bg: 'bg-blue-50',   border: 'border-blue-200'  },
+                  { label: 'Awaiting Approval', value: workloadMetrics.pending,   color: 'text-amber-700',  bg: 'bg-amber-50',  border: 'border-amber-200', title: 'Department submitted a fix; awaiting citizen approval' },
+                  { label: 'Solved',           value: workloadMetrics.solved,    color: 'text-green-700',  bg: 'bg-green-50',  border: 'border-green-200' },
+                  { label: 'Escalated',        value: workloadMetrics.escalated, color: 'text-red-700',    bg: 'bg-red-50',    border: 'border-red-200'   },
+                ].map(({ label, value, color, bg, border, title }) => (
+                  <div key={label} title={title} className={`rounded-xl border p-3 text-center ${bg} ${border}`}>
                     <p className={`text-xl font-bold ${color}`}>{value}</p>
                     <p className="mt-0.5 text-[10px] font-medium text-slate-500">{label}</p>
                   </div>
@@ -696,7 +696,7 @@ export default function SuperAdminDashboard() {
                         : 'border border-slate-200 bg-white text-slate-600 hover:border-brand-300 hover:text-brand-700'
                     }`}
                   >
-                    {s === 'Pending_Validation' ? 'Pending' : s}
+                    {s === 'Pending_Validation' ? 'Awaiting Approval' : s}
                   </button>
                 ))}
                 <span className="ml-auto text-[11px] text-slate-400 self-center">
@@ -741,13 +741,15 @@ export default function SuperAdminDashboard() {
                               </span>
                             </td>
                             <td className="px-4 py-3">
-                              <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                                issue.status === 'Solved'             ? 'bg-green-50 text-green-700'  :
-                                issue.status === 'Pending_Validation' ? 'bg-amber-50 text-amber-700'  :
-                                issue.status === 'Escalated'          ? 'bg-red-50 text-red-700'      :
-                                'bg-blue-50 text-blue-700'
-                              }`}>
-                                {issue.status === 'Pending_Validation' ? 'Pending' : issue.status}
+                              <span
+                                title={issue.status === 'Pending_Validation' ? 'Department submitted a fix; awaiting citizen approval' : undefined}
+                                className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                  issue.status === 'Solved'             ? 'bg-green-50 text-green-700'  :
+                                  issue.status === 'Pending_Validation' ? 'bg-amber-50 text-amber-700'  :
+                                  issue.status === 'Escalated'          ? 'bg-red-50 text-red-700'      :
+                                  'bg-blue-50 text-blue-700'
+                                }`}>
+                                {issue.status === 'Pending_Validation' ? 'Awaiting Approval' : issue.status}
                               </span>
                             </td>
                             <td className="px-4 py-3 text-[11px] text-slate-500">
