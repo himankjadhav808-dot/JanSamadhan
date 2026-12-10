@@ -72,6 +72,31 @@ export default function SuperAdminDashboard() {
   const [selectedSubAdmin, setSelectedSubAdmin] = useState(null);  // sub-admin object or null = all
   const [workloadStatus, setWorkloadStatus]     = useState('All');  // 'All' | 'Live' | 'Pending_Validation' | 'Solved' | 'Escalated'
 
+  // ── Workload inspector derived state ──────────────────────────────────────
+  // Must be declared here — BEFORE any early returns — to satisfy the Rules of Hooks.
+  const workloadIssues = useMemo(() => {
+    const dept = selectedSubAdmin?.department;
+    const base = dept
+      ? allIssues.filter((i) => (i.category || '').toLowerCase() === dept.toLowerCase())
+      : allIssues;
+    if (workloadStatus === 'All') return base;
+    return base.filter((i) => i.status === workloadStatus);
+  }, [allIssues, selectedSubAdmin, workloadStatus]);
+
+  const workloadMetrics = useMemo(() => {
+    const dept = selectedSubAdmin?.department;
+    const base = dept
+      ? allIssues.filter((i) => (i.category || '').toLowerCase() === dept.toLowerCase())
+      : allIssues;
+    return {
+      total:     base.length,
+      live:      base.filter((i) => i.status === 'Live').length,
+      pending:   base.filter((i) => i.status === 'Pending_Validation').length,
+      solved:    base.filter((i) => i.status === 'Solved').length,
+      escalated: base.filter((i) => i.status === 'Escalated').length,
+    };
+  }, [allIssues, selectedSubAdmin]);
+
   const tabs = [
     { id: 'analytics', label: 'Global Analytics',    icon: TrendingUp },
     { id: 'subadmins', label: 'Sub-Admin Management', icon: User       },
@@ -204,31 +229,6 @@ export default function SuperAdminDashboard() {
       day: 'numeric',
     });
   };
-
-  // ── Workload inspector derived state ────────────────────────────────────
-  // Issues scoped to the selected sub-admin's department (or all if none selected)
-  const workloadIssues = useMemo(() => {
-    const dept = selectedSubAdmin?.department;
-    const base = dept
-      ? allIssues.filter((i) => (i.category || '').toLowerCase() === dept.toLowerCase())
-      : allIssues;
-    if (workloadStatus === 'All') return base;
-    return base.filter((i) => i.status === workloadStatus);
-  }, [allIssues, selectedSubAdmin, workloadStatus]);
-
-  const workloadMetrics = useMemo(() => {
-    const dept = selectedSubAdmin?.department;
-    const base = dept
-      ? allIssues.filter((i) => (i.category || '').toLowerCase() === dept.toLowerCase())
-      : allIssues;
-    return {
-      total:      base.length,
-      live:       base.filter((i) => i.status === 'Live').length,
-      pending:    base.filter((i) => i.status === 'Pending_Validation').length,
-      solved:     base.filter((i) => i.status === 'Solved').length,
-      escalated:  base.filter((i) => i.status === 'Escalated').length,
-    };
-  }, [allIssues, selectedSubAdmin]);
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
